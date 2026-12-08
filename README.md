@@ -4,7 +4,7 @@
 
 Plays Wolvy's DRM-protected video in React Native apps with the viewer watermark, screen-capture protection and the account's quality rules, and the same methods and events as Wolvy's web Player API. Built on the [Wolvy Android SDK](https://github.com/Wolvy-Media-Hub/Wolvy-SDK-Android) (Widevine) and the [Wolvy iOS SDK](https://github.com/Wolvy-Media-Hub/Wolvy-SDK-iOS) (FairPlay): this package holds no playback logic of its own, and the same JavaScript runs on both.
 
-- Your app's package name (Android) and bundle id (iOS) must be on your account's **Allowed apps** (Wolvy dashboard → Settings → Protection), each with its platform.
+- Your app's package name (Android) and bundle id (iOS) must be on your account's **Allowed apps** (Wolvy dashboard → Settings → Apps), each with its platform.
 - The viewer token is signed on **your server** (`POST /v1/videos/{id}/playback-tokens`, or the [PHP](https://github.com/Wolvy-Media-Hub/Wolvy-SDK-PHP) and [Node.js](https://github.com/Wolvy-Media-Hub/Wolvy-SDK-Node) SDKs). Keep it short-lived and give a `tokenProvider`.
 
 ## Install
@@ -133,7 +133,7 @@ await WolvyDownloads.download({ videoId, accountId: 42, viewerToken: tokenWithAl
 - **Screen capture.** Android: the whole window is protected from screenshots and recordings while the player is on screen (FLAG_SECURE). iOS: iOS keeps the FairPlay picture out of screenshots, recordings and mirroring by itself (the picture is black there).
 - **Quality.** Android follows Wolvy's licence server: hardware DRM gets every quality, software DRM 480p and below, and nothing at all when the account has App-Only on. iOS has hardware DRM on every device; `setQuality` sets a ceiling there (AVPlayer adapts below it). FairPlay needs a real iPhone or iPad: the simulator shows the steps up to the licence only.
 - **Fullscreen**: the player's button calls `onFullscreenChange`; your app resizes the view (the example shows how).
-- **App protection.** Set it up once per app in the dashboard (Settings → Protection → Allowed apps → Protection):
+- **App protection.** Set it up once per app in the dashboard (Settings → Apps → Allowed apps → Protection):
   - **Android:** the app signing key's SHA-256 and your own Play Integrity keys;
   - **iOS:** your Apple team id.
 
