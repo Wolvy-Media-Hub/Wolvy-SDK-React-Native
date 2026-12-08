@@ -2,6 +2,9 @@
 
 #import <WolvyPlayerSpec/WolvyPlayerSpec.h>
 
+// The Swift header names AVFoundation types (the core's download delegate).
+#import <AVFoundation/AVFoundation.h>
+
 #if __has_include(<WolvyReactNative/WolvyReactNative-Swift.h>)
 #import <WolvyReactNative/WolvyReactNative-Swift.h>
 #else
@@ -53,6 +56,7 @@ RCT_EXPORT_MODULE()
          viewerToken:(NSString *)viewerToken
     hasTokenProvider:(BOOL)hasTokenProvider
             autoplay:(BOOL)autoplay
+      preferDownload:(BOOL)preferDownload
              resolve:(RCTPromiseResolveBlock)resolve
               reject:(RCTPromiseRejectBlock)reject
 {
@@ -62,7 +66,8 @@ RCT_EXPORT_MODULE()
              @"accountId" : @(accountId),
              @"viewerToken" : viewerToken,
              @"hasTokenProvider" : @(hasTokenProvider),
-             @"autoplay" : @(autoplay)
+             @"autoplay" : @(autoplay),
+             @"preferDownload" : @(preferDownload)
            },
            resolve, reject);
 }

@@ -9,7 +9,7 @@ import UIKit
 @MainActor
 public final class WolvyRNPlayer: UIView, WolvyPlayerListener {
     /// This package's version, sent to Wolvy in X-Wolvy-SDK.
-    static let version = "0.3.0"
+    static let version = "1.0.0"
 
     private static let registry = NSMapTable<NSNumber, WolvyRNPlayer>.strongToWeakObjects()
 
@@ -36,8 +36,7 @@ public final class WolvyRNPlayer: UIView, WolvyPlayerListener {
         set { playerView.showControls = newValue }
     }
 
-    let player = WolvyPlayer(source: WolvyAppRenderVideoSource(
-        sdk: "wolvy-react-native/\(WolvyRNPlayer.version)+ios.\(WolvyPlayer.sdkVersion)"))
+    let player = WolvyPlayer(source: WolvyAppRenderVideoSource(sdk: WolvyRNDownloads.sdk))
     private let playerView = WolvyPlayerView()
     private var released = false
     private var nextRequest = 1
@@ -82,7 +81,9 @@ public final class WolvyRNPlayer: UIView, WolvyPlayerListener {
                     accountId: Int64((args["accountId"] as? NSNumber)?.doubleValue ?? 0),
                     viewerToken: args["viewerToken"] as? String ?? "",
                     tokenProvider: (args["hasTokenProvider"] as? Bool ?? false) ? tokenProvider() : nil)
-                try player.load(video, autoplay: args["autoplay"] as? Bool ?? true)
+                let preferDownload = args["preferDownload"] as? Bool ?? true
+                if preferDownload { WolvyRNDownloads.beforePlayback() }
+                try player.load(video, autoplay: args["autoplay"] as? Bool ?? true, preferDownload: preferDownload)
                 resolve(nil)
             case "play": try player.play(); resolve(nil)
             case "pause": try player.pause(); resolve(nil)

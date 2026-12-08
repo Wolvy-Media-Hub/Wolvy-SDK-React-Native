@@ -4,10 +4,14 @@ import { test } from 'node:test';
 import {
   checkVideo,
   decodeBase64,
+  parseDownload,
+  parseDownloadEvent,
+  parseDownloads,
   parseEvent,
   toWolvyError,
   videoFromEmbedUrl,
   WolvyError,
+  WOLVY_DOWNLOAD_STATES,
   WOLVY_ERROR_CODES,
   WOLVY_PLAYBACK_RATES,
 } from '../core.ts';
@@ -152,4 +156,102 @@ test('the ready state carries attested (app protection)', () => {
     '{"currentTime":0,"duration":10,"paused":true,"muted":false,"volume":1,"playbackRate":1}'
   );
   assert.equal(older?.name === 'ready' && older.state.attested, false);
+});
+
+const downloaded = {
+  videoId: 'vid',
+  accountId: 42,
+  title: null,
+  state: 'downloaded',
+  percent: 100,
+  bytes: 7800000,
+  height: 720,
+  expiresAt: 1765900000,
+  error: null,
+};
+
+test('reads downloads as the native side sends them', () => {
+  const all = parseDownloads(
+    JSON.stringify([
+      downloaded,
+      {
+        videoId: 'v2',
+        accountId: 42,
+        state: 'revoked',
+        percent: 0,
+        bytes: 0,
+        error: {
+          code: 'network_error',
+          message: 'This download was removed.',
+          reason: 'download_revoked',
+        },
+      },
+    ])
+  );
+  assert.deepEqual(
+    all.map((d) => d.state),
+    ['downloaded', 'revoked']
+  );
+  assert.equal(all[0]?.height, 720);
+  assert.equal(all[0]?.expiresAt, 1765900000);
+  assert.equal(all[0]?.error, null);
+  assert.ok(all[1]?.error instanceof WolvyError);
+  assert.equal(all[1]?.error?.reason, 'download_revoked');
+  assert.equal(all[1]?.height, null);
+  assert.deepEqual(parseDownloads('not json'), []);
+  assert.equal(parseDownload('null'), null);
+  assert.equal(parseDownload(JSON.stringify(downloaded))?.bytes, 7800000);
+});
+
+test('an unknown download state reads as failed', () => {
+  assert.equal(
+    parseDownload(JSON.stringify({ ...downloaded, state: 'something new' }))
+      ?.state,
+    'failed'
+  );
+  assert.deepEqual(WOLVY_DOWNLOAD_STATES, [
+    'queued',
+    'downloading',
+    'paused',
+    'downloaded',
+    'expired',
+    'revoked',
+    'failed',
+  ]);
+});
+
+test('reads download events', () => {
+  const progress = parseDownloadEvent(
+    'downloadProgress',
+    JSON.stringify({
+      download: { ...downloaded, state: 'downloading', percent: 29.6 },
+    })
+  );
+  assert.equal(progress?.name, 'downloadProgress');
+  assert.equal(
+    progress?.name === 'downloadProgress' ? progress.download.percent : 0,
+    29.6
+  );
+  const failed = parseDownloadEvent(
+    'downloadFailed',
+    JSON.stringify({
+      download: { ...downloaded, state: 'failed' },
+      error: {
+        code: 'network_error',
+        message: 'Too many devices.',
+        reason: 'device_limit',
+      },
+    })
+  );
+  assert.equal(
+    failed?.name === 'downloadFailed' ? failed.error.reason : null,
+    'device_limit'
+  );
+  const removed = parseDownloadEvent(
+    'downloadRemoved',
+    JSON.stringify({ videoId: 'vid' })
+  );
+  assert.deepEqual(removed, { name: 'downloadRemoved', videoId: 'vid' });
+  assert.equal(parseDownloadEvent('something new', '{}'), null);
+  assert.equal(parseDownloadEvent('downloadState', 'not json'), null);
 });

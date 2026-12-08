@@ -37,9 +37,9 @@ class WolvyPlayerModule(context: ReactApplicationContext) : NativeWolvyPlayerMod
         }
     }
 
-    override fun load(viewTag: Double, videoId: String, accountId: Double, viewerToken: String, hasTokenProvider: Boolean, autoplay: Boolean, promise: Promise) =
+    override fun load(viewTag: Double, videoId: String, accountId: Double, viewerToken: String, hasTokenProvider: Boolean, autoplay: Boolean, preferDownload: Boolean, promise: Promise) =
         run(viewTag, promise) { v, p ->
-            p.load(WolvyVideo(videoId, accountId.toLong(), viewerToken, if (hasTokenProvider) v.tokenProvider else null), autoplay); null
+            p.load(WolvyVideo(videoId, accountId.toLong(), viewerToken, if (hasTokenProvider) v.tokenProvider else null), autoplay, preferDownload); null
         }
 
     override fun play(viewTag: Double, promise: Promise) = run(viewTag, promise) { _, p -> p.play(); null }

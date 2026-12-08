@@ -288,3 +288,140 @@ export function videoFromEmbedUrl(
 export const WOLVY_PLAYBACK_RATES: readonly number[] = [
   0.5, 0.75, 1, 1.25, 1.5, 2,
 ];
+
+// Offline downloads
+
+/** Where a download stands: the name every Wolvy SDK uses. */
+export type WolvyDownloadState =
+  | 'queued'
+  | 'downloading'
+  | 'paused'
+  | 'downloaded'
+  | 'expired'
+  | 'revoked'
+  | 'failed';
+
+export const WOLVY_DOWNLOAD_STATES: readonly WolvyDownloadState[] = [
+  'queued',
+  'downloading',
+  'paused',
+  'downloaded',
+  'expired',
+  'revoked',
+  'failed',
+];
+
+/** One downloaded (or downloading) video, as WolvyDownloads.list() and the download events give it. */
+export interface WolvyDownload {
+  videoId: string;
+  accountId: number;
+  /** The video's title, when Wolvy gave one. */
+  title: string | null;
+  state: WolvyDownloadState;
+  /** 0 to 100. */
+  percent: number;
+  /** Bytes on the phone so far. */
+  bytes: number;
+  /** The height of the downloaded quality (e.g. 720), once chosen. */
+  height: number | null;
+  /**
+   * When the licence ends unless it is renewed (Unix seconds). The SDK renews it by itself while
+   * the phone is online. Null before the licence is fetched.
+   */
+  expiresAt: number | null;
+  /** For 'failed' and 'revoked': why. */
+  error: WolvyError | null;
+}
+
+/** Download events, with the names every Wolvy SDK uses. */
+export type WolvyDownloadEvent =
+  /** About once a second while a download runs. */
+  | { name: 'downloadProgress'; download: WolvyDownload }
+  /** The state changed, or the licence was renewed (expiresAt moved). */
+  | { name: 'downloadState'; download: WolvyDownload }
+  /** It failed or was revoked; error.reason says why. */
+  | { name: 'downloadFailed'; download: WolvyDownload; error: WolvyError }
+  /** remove() finished: the files and the licence are gone. */
+  | { name: 'downloadRemoved'; videoId: string };
+
+const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+
+function toError(v: unknown): WolvyError | null {
+  if (v == null || typeof v !== 'object') return null;
+  const e = v as Record<string, unknown>;
+  return new WolvyError(errorCode(e.code), str(e.message) ?? '', str(e.reason));
+}
+
+/** Reads one download as the native side sends it. An unknown state reads as 'failed'. */
+export function toDownload(d: Record<string, unknown>): WolvyDownload {
+  const state = WOLVY_DOWNLOAD_STATES.includes(d.state as WolvyDownloadState)
+    ? (d.state as WolvyDownloadState)
+    : 'failed';
+  const opt = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) ? v : null;
+  return {
+    videoId: str(d.videoId) ?? '',
+    accountId: num(d.accountId),
+    title: str(d.title),
+    state,
+    percent: num(d.percent),
+    bytes: num(d.bytes),
+    height: opt(d.height),
+    expiresAt: opt(d.expiresAt),
+    error: toError(d.error),
+  };
+}
+
+function parseJson(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+/** list()'s answer. */
+export function parseDownloads(json: string): WolvyDownload[] {
+  const a = parseJson(json);
+  return Array.isArray(a)
+    ? a
+        .filter((d) => d != null && typeof d === 'object')
+        .map((d) => toDownload(d as Record<string, unknown>))
+    : [];
+}
+
+/** get()'s answer: null when there is no such download. */
+export function parseDownload(json: string): WolvyDownload | null {
+  const d = parseJson(json);
+  return d != null && typeof d === 'object' && !Array.isArray(d)
+    ? toDownload(d as Record<string, unknown>)
+    : null;
+}
+
+/** Reads one native download event (its name and its data as JSON). Null for an unknown name or bad JSON. */
+export function parseDownloadEvent(
+  name: string,
+  json: string
+): WolvyDownloadEvent | null {
+  const d = parseJson(json);
+  if (d == null || typeof d !== 'object') return null;
+  const data = d as Record<string, unknown>;
+  const download = () =>
+    toDownload((data.download ?? {}) as Record<string, unknown>);
+  switch (name) {
+    case 'downloadProgress':
+    case 'downloadState':
+      return { name, download: download() };
+    case 'downloadFailed': {
+      const dl = download();
+      return {
+        name,
+        download: dl,
+        error: toError(data.error) ?? dl.error ?? new WolvyError('failed', ''),
+      };
+    }
+    case 'downloadRemoved':
+      return { name, videoId: str(data.videoId) ?? '' };
+  }
+  return null;
+}

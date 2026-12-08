@@ -14,6 +14,7 @@ import net.wolvy.player.Progress
 import net.wolvy.player.Qualities
 import net.wolvy.player.State
 import net.wolvy.player.ViewerTokenProvider
+import net.wolvy.player.WolvyDownloads
 import net.wolvy.player.WolvyError
 import net.wolvy.player.WolvyPlayer
 import net.wolvy.player.WolvyPlayerListener
@@ -35,7 +36,7 @@ class WolvyRNView(private val reactContext: ThemedReactContext) : FrameLayout(re
     val player = WolvyPlayer(
         reactContext,
         // Built from the context, so the app proves itself (app protection) when the account set it up.
-        AppRenderVideoSource(reactContext, "wolvy-react-native/$VERSION+android.${CoreBuildConfig.SDK_VERSION}"),
+        AppRenderVideoSource(reactContext, SDK),
     )
     // The activity, when known: the view sets FLAG_SECURE on its window.
     private val playerView = WolvyPlayerView(reactContext.currentActivity ?: reactContext).also { it.player = player }
@@ -137,7 +138,14 @@ class WolvyRNView(private val reactContext: ThemedReactContext) : FrameLayout(re
     }
 
     companion object {
-        const val VERSION = "0.3.0"
+        const val VERSION = "1.0.0"
+        /** X-Wolvy-SDK, e.g. `wolvy-react-native/1.0.0+android.1.0.0`. */
+        val SDK = "wolvy-react-native/$VERSION+android.${CoreBuildConfig.SDK_VERSION}"
+
+        init {
+            // Before a player or the downloads module opens the core's downloads.
+            WolvyDownloads.setSdkHeader(SDK)
+        }
     }
 }
 

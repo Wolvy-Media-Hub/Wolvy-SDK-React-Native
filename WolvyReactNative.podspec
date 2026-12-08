@@ -2,7 +2,7 @@ require "json"
 
 package = JSON.parse(File.read(File.join(__dir__, "package.json")))
 
-# The iOS side of @wolvy/react-native: a Fabric view and a TurboModule (Objective-C++) over the
+# The iOS side of @wolvy/react-native: a Fabric view and two TurboModules (Objective-C++) over the
 # Wolvy iOS SDK, whose Swift sources are carried in ios/WolvyCore (scripts/sync-ios-core.sh,
 # commit in ios/CORE_VERSION) because CocoaPods trunk takes no new pods.
 Pod::Spec.new do |s|

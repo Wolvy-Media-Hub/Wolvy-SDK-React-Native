@@ -1,0 +1,182 @@
+#import <Foundation/Foundation.h>
+#import <React/RCTInvalidating.h>
+
+#import <WolvyPlayerSpec/WolvyPlayerSpec.h>
+
+// The Swift header names AVFoundation types (the core's download delegate).
+#import <AVFoundation/AVFoundation.h>
+
+#if __has_include(<WolvyReactNative/WolvyReactNative-Swift.h>)
+#import <WolvyReactNative/WolvyReactNative-Swift.h>
+#else
+#import "WolvyReactNative-Swift.h"
+#endif
+
+/// JavaScript's WolvyDownloads: passes commands to WolvyRNDownloads (Swift) on the main thread, as
+/// the core requires, and its events and token requests to JavaScript. Rejections carry the web
+/// Player API's error code, the message and, in userInfo, the reason, as on Android. Declared here
+/// only: codegen finds it by its name (package.json, modulesProvider), and its base class is C++.
+@interface WolvyDownloadsModule : NativeWolvyDownloadsModuleSpecBase <NativeWolvyDownloadsModuleSpec, RCTInvalidating>
+@end
+
+@implementation WolvyDownloadsModule {
+  WolvyRNDownloads *_downloads;
+}
+
+RCT_EXPORT_MODULE()
+
+// The Wolvy core is main-thread only.
+- (dispatch_queue_t)methodQueue
+{
+  return dispatch_get_main_queue();
+}
+
++ (BOOL)requiresMainQueueSetup
+{
+  return NO;
+}
+
+/// Made on the first command, so apps that only stream never open the downloads. Main thread.
+- (WolvyRNDownloads *)downloads
+{
+  if (_downloads == nil) {
+    _downloads = [WolvyRNDownloads new];
+    __weak WolvyDownloadsModule *weakSelf = self;
+    _downloads.onEvent = ^(NSString *name, NSString *data) {
+      [weakSelf send:@"onDownloadEvent" value:@{@"name" : name, @"data" : data}];
+    };
+    _downloads.onTokenRequest = ^(NSInteger requestId, NSString *videoId, double accountId, NSString *viewerToken) {
+      [weakSelf send:@"onTokenRequest"
+               value:@{
+                 @"requestId" : @(requestId),
+                 @"videoId" : videoId,
+                 @"accountId" : @(accountId),
+                 @"viewerToken" : viewerToken
+               }];
+    };
+  }
+  return _downloads;
+}
+
+- (void)send:(NSString *)event value:(NSDictionary *)value
+{
+  if (!_eventEmitterCallback) {
+    return;
+  }
+  if ([event isEqualToString:@"onTokenRequest"]) {
+    [self emitOnTokenRequest:value];
+  } else {
+    [self emitOnDownloadEvent:value];
+  }
+}
+
+- (void)run:(NSString *)command
+       args:(NSDictionary *)args
+    resolve:(RCTPromiseResolveBlock)resolve
+     reject:(RCTPromiseRejectBlock)reject
+{
+  [[self downloads] run:command
+                   args:args
+                resolve:^(id result) {
+                  resolve(result);
+                }
+                 reject:^(NSString *code, NSString *message, NSString *reason) {
+                   NSDictionary *info = reason != nil ? @{@"reason" : reason} : @{};
+                   reject(code, message, [NSError errorWithDomain:@"net.wolvy.player" code:0 userInfo:info]);
+                 }];
+}
+
+- (void)download:(NSString *)videoId
+           accountId:(double)accountId
+         viewerToken:(NSString *)viewerToken
+    hasTokenProvider:(BOOL)hasTokenProvider
+           maxHeight:(double)maxHeight
+             resolve:(RCTPromiseResolveBlock)resolve
+              reject:(RCTPromiseRejectBlock)reject
+{
+  [self run:@"download"
+         args:@{
+           @"videoId" : videoId,
+           @"accountId" : @(accountId),
+           @"viewerToken" : viewerToken,
+           @"hasTokenProvider" : @(hasTokenProvider),
+           @"maxHeight" : @(maxHeight)
+         }
+      resolve:resolve
+       reject:reject];
+}
+
+- (void)pause:(NSString *)videoId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  [self run:@"pause" args:@{@"videoId" : videoId} resolve:resolve reject:reject];
+}
+
+- (void)resume:(NSString *)videoId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  [self run:@"resume" args:@{@"videoId" : videoId} resolve:resolve reject:reject];
+}
+
+- (void)remove:(NSString *)videoId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  [self run:@"remove" args:@{@"videoId" : videoId} resolve:resolve reject:reject];
+}
+
+- (void)removeAll:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  [self run:@"removeAll" args:@{} resolve:resolve reject:reject];
+}
+
+- (void)list:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  [self run:@"list" args:@{} resolve:resolve reject:reject];
+}
+
+- (void)get:(NSString *)videoId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  [self run:@"get" args:@{@"videoId" : videoId} resolve:resolve reject:reject];
+}
+
+- (void)sync:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  [self run:@"sync" args:@{} resolve:resolve reject:reject];
+}
+
+- (void)listen
+{
+  [self run:@"listen"
+         args:@{}
+      resolve:^(id result) {
+      }
+       reject:^(NSString *code, NSString *message, NSError *error) {
+       }];
+}
+
+- (void)setTokenProvider:(BOOL)enabled
+{
+  [self run:@"setTokenProvider"
+         args:@{@"enabled" : @(enabled)}
+      resolve:^(id result) {
+      }
+       reject:^(NSString *code, NSString *message, NSError *error) {
+       }];
+}
+
+- (void)resolveViewerToken:(double)requestId token:(NSString *)token error:(NSString *)error
+{
+  [_downloads resolveToken:(NSInteger)requestId token:token error:error];
+}
+
+- (void)invalidate
+{
+  WolvyRNDownloads *downloads = _downloads;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [downloads releaseDownloads];
+  });
+}
+
+- (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:(const facebook::react::ObjCTurboModule::InitParams &)params
+{
+  return std::make_shared<facebook::react::NativeWolvyDownloadsModuleSpecJSI>(params);
+}
+
+@end

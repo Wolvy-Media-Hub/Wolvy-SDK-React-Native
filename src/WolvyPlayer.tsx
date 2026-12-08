@@ -33,7 +33,15 @@ import {
 
 /** What a ref to <WolvyPlayer> offers: the web Player API's methods. Promises reject with WolvyError. */
 export interface WolvyPlayerHandle {
-  load(video: WolvyVideo, autoplay?: boolean): Promise<void>;
+  /**
+   * Plays the downloaded copy when the video is downloaded (WolvyDownloads), with or without a
+   * connection; preferDownload false streams it instead.
+   */
+  load(
+    video: WolvyVideo,
+    autoplay?: boolean,
+    preferDownload?: boolean
+  ): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
   /** Returns the time jumped to. */
@@ -60,6 +68,8 @@ export interface WolvyPlayerProps extends ViewProps {
   video?: WolvyVideo;
   /** Default true. */
   autoplay?: boolean;
+  /** Default true: a downloaded video plays from the phone. False streams it. */
+  preferDownload?: boolean;
   /** False for a bare player: draw your own controls with the ref's methods. */
   showControls?: boolean;
   onReady?: (state: WolvyState) => void;
@@ -83,15 +93,16 @@ export interface WolvyPlayerProps extends ViewProps {
 }
 
 /**
- * Wolvy's DRM-protected player (Widevine, the viewer watermark, screen-capture protection),
- * on the native Wolvy Android SDK. While it is on screen the app's whole window is protected
- * from capture. Android only in this version.
+ * Wolvy's DRM-protected player (Widevine on Android, FairPlay on iOS, the viewer watermark,
+ * screen-capture protection), on the native Wolvy Android and iOS SDKs. On Android, while it is
+ * on screen the app's whole window is protected from capture.
  */
 export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
   function WolvyPlayerComponent(props, ref) {
     const {
       video,
       autoplay = true,
+      preferDownload = true,
       showControls = true,
       style,
       ...viewProps
@@ -123,7 +134,7 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
     );
 
     const load = useCallback(
-      async (v: WolvyVideo, play = true) => {
+      async (v: WolvyVideo, play = true, local = true) => {
         checkVideo(v);
         videoRef.current = v;
         await call((t) =>
@@ -133,7 +144,8 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
             v.accountId,
             v.viewerToken,
             v.tokenProvider != null,
-            play
+            play,
+            local
           )
         );
       },
@@ -182,7 +194,7 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
       : '';
     useEffect(() => {
       if (!video) return;
-      load(video, autoplay).catch((e: unknown) =>
+      load(video, autoplay, preferDownload).catch((e: unknown) =>
         propsRef.current.onError?.(toWolvyError(e))
       );
       // eslint-disable-next-line react-hooks/exhaustive-deps

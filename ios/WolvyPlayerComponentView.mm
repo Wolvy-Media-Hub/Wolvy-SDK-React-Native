@@ -5,6 +5,9 @@
 #import <react/renderer/components/WolvyPlayerSpec/Props.h>
 #import <react/renderer/components/WolvyPlayerSpec/RCTComponentViewHelpers.h>
 
+// The Swift header names AVFoundation types (the core's download delegate).
+#import <AVFoundation/AVFoundation.h>
+
 #if __has_include(<WolvyReactNative/WolvyReactNative-Swift.h>)
 #import <WolvyReactNative/WolvyReactNative-Swift.h>
 #else

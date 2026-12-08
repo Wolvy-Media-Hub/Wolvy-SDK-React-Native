@@ -1,11 +1,14 @@
 /**
  * The Wolvy React Native SDK's example: paste the embed_url that your server gets from
  * POST /v1/videos/{id}/playback-tokens and press Play. In a real app the three values come from
- * your own server, and the viewer token is never made in the app.
+ * your own server, and the viewer token is never made in the app. Download needs a token made
+ * with allow_download, offline on for the account and app protection set up for this app.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Button,
+  PermissionsAndroid,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,16 +17,25 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native';
 import {
+  WolvyDownloads,
   WolvyPlayer,
   videoFromEmbedUrl,
+  type WolvyDownload,
   type WolvyPlayerHandle,
   type WolvyVideo,
 } from '@wolvy/react-native';
 
+function describe(d: WolvyDownload): string {
+  const ends = d.expiresAt
+    ? new Date(d.expiresAt * 1000).toISOString().slice(0, 16).replace('T', ' ')
+    : '–';
+  const mb = (d.bytes / 1e6).toFixed(1);
+  return `${d.videoId} ${d.state} ${d.percent.toFixed(1)} % ${mb} MB${d.height ? ` ${d.height}p` : ''} ends ${ends}${d.error ? ` (${d.error.reason})` : ''}`;
+}
+
 export default function App() {
   const player = useRef<WolvyPlayerHandle>(null);
   const [text, setText] = useState('');
-  const [video, setVideo] = useState<WolvyVideo | undefined>();
   const [log, setLog] = useState<string[]>([]);
   const [fullscreen, setFullscreen] = useState(false);
   const add = (line: string) =>
@@ -31,13 +43,61 @@ export default function App() {
       [`${new Date().toISOString().slice(11, 19)}  ${line}`, ...l].slice(0, 200)
     );
 
-  const play = () => {
+  useEffect(() => {
+    const sub = WolvyDownloads.addListener((e) => {
+      switch (e.name) {
+        case 'downloadProgress':
+        case 'downloadState':
+          add(`⇣ ${describe(e.download)}`);
+          break;
+        case 'downloadFailed':
+          add(
+            `⇣ ✗ ${e.download.videoId} ${e.error.reason ?? e.error.code}: ${e.error.message}`
+          );
+          break;
+        case 'downloadRemoved':
+          add(`⇣ removed ${e.videoId}`);
+          break;
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  const parse = (): WolvyVideo | null => {
     try {
       // A real app passes a tokenProvider: (v) => myServer.freshViewerToken(v.videoId)
-      setVideo(videoFromEmbedUrl(text));
-      add(`load ${text.split('?')[0]}`);
+      return videoFromEmbedUrl(text);
     } catch (e) {
       add(`not an embed URL with a viewer token: ${(e as Error).message}`);
+      return null;
+    }
+  };
+
+  /** Plays the downloaded copy when there is one, unless stream. */
+  const play = async (stream = false) => {
+    const v = parse();
+    if (!v) return;
+    try {
+      const local =
+        !stream &&
+        (await WolvyDownloads.get(v.videoId))?.state === 'downloaded';
+      await player.current!.load(v, true, !stream);
+      add(
+        `load ${v.videoId}${stream ? ' (stream)' : local ? ' (the downloaded copy)' : ''}`
+      );
+    } catch (e) {
+      const err = e as { code?: string; reason?: string; message?: string };
+      add(`error ${err.code} (${err.reason}): ${err.message}`);
+    }
+  };
+
+  const list = async () => {
+    try {
+      const all = await WolvyDownloads.list();
+      add(`downloads: ${all.length}`);
+      all.forEach((d) => add(`   ${describe(d)}`));
+    } catch (e) {
+      add(`list: ${(e as Error).message}`);
     }
   };
 
@@ -65,7 +125,8 @@ export default function App() {
             autoCorrect={false}
           />
           <View style={styles.row}>
-            <Button title="Play" onPress={play} />
+            <Button title="Play" onPress={() => play()} />
+            <Button title="Stream" onPress={() => play(true)} />
             <Button
               title="Pause"
               onPress={() => tryCall('pause()', () => player.current!.pause())}
@@ -87,12 +148,44 @@ export default function App() {
               }
             />
           </View>
+          <View style={styles.row}>
+            <Button
+              title="Download"
+              onPress={async () => {
+                const v = parse();
+                if (!v) return;
+                // Android 13+: the download's progress notification needs this permission.
+                if (Platform.OS === 'android' && Platform.Version >= 33) {
+                  await PermissionsAndroid.request(
+                    PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS
+                  );
+                }
+                tryCall(`download ${v.videoId}`, () =>
+                  WolvyDownloads.download(v)
+                );
+              }}
+            />
+            <Button
+              title="Remove"
+              onPress={() => {
+                const v = parse();
+                if (v)
+                  tryCall(`remove ${v.videoId}`, () =>
+                    WolvyDownloads.remove(v.videoId)
+                  );
+              }}
+            />
+            <Button title="List" onPress={list} />
+            <Button
+              title="Sync"
+              onPress={() => tryCall('sync', () => WolvyDownloads.sync())}
+            />
+          </View>
         </View>
       )}
       <WolvyPlayer
         ref={player}
         style={fullscreen ? styles.full : styles.player}
-        video={video}
         onReady={(s) => add(`ready, ${Math.round(s.duration)} s`)}
         onPlay={(t) => add(`play at ${t.toFixed(1)}`)}
         onPause={(t) => add(`pause at ${t.toFixed(1)}`)}
