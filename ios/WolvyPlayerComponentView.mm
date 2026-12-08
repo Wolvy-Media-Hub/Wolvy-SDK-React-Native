@@ -21,9 +21,7 @@ using namespace facebook::react;
 
 /// Glue only: the player is WolvyRNPlayer (Swift), shown as this component's content. Its events
 /// go to JavaScript through the codegen event emitter; the TurboModule finds it by React tag.
-@implementation WolvyPlayerComponentView {
-  WolvyRNPlayer *_player;
-}
+@implementation WolvyPlayerComponentView
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
 {
@@ -55,12 +53,6 @@ using namespace facebook::react;
   return self;
 }
 
-- (void)setTag:(NSInteger)tag
-{
-  [super setTag:tag];
-  _player.reactTag = tag;
-}
-
 - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &)oldProps
 {
   const auto &newProps = *std::static_pointer_cast<WolvyPlayerViewProps const>(props);
@@ -84,6 +76,14 @@ using namespace facebook::react;
   }
   std::static_pointer_cast<WolvyPlayerViewEventEmitter const>(_eventEmitter)
       ->onTokenRequest({.requestId = (int)requestId, .videoId = std::string(videoId.UTF8String)});
+}
+
+- (void)invalidate
+{
+  // Fabric is done with this view (it is never recycled): stop and free the player now, without
+  // waiting for dealloc. releasePlayer does nothing the second time.
+  [_player releasePlayer];
+  [super invalidate];
 }
 
 - (void)dealloc

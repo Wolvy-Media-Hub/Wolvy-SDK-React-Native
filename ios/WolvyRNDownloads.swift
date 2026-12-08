@@ -40,8 +40,18 @@ public final class WolvyRNDownloads: NSObject, WolvyDownloadListener {
 
     /// Every download event: its name and its data as JSON.
     @objc public var onEvent: ((String, String) -> Void)?
-    /// A renewal needs a fresh token: the request id, the video id, the account id and the token kept with the download.
-    @objc public var onTokenRequest: ((Int, String, Double, String) -> Void)?
+    /// A renewal needs a fresh token: the request id, the video id and the account id. The token
+    /// kept with the download stays here.
+    @objc public var onTokenRequest: ((Int, String, Double) -> Void)?
+
+    /// The objects whose JavaScript has a download token provider, oldest first. The newest one's
+    /// provider is the core's `tokenProvider`.
+    private static var owners: [WeakOwner] = []
+
+    private final class WeakOwner {
+        weak var value: WolvyRNDownloads?
+        init(_ value: WolvyRNDownloads) { self.value = value }
+    }
 
     private var opened = false
     private var released = false
@@ -58,11 +68,13 @@ public final class WolvyRNDownloads: NSObject, WolvyDownloadListener {
         return d
     }
 
-    /// React Native is going away: stop listening and fail any token request still waiting.
+    /// React Native is going away: stop listening, take this object's token provider out of the
+    /// core (another instance's stays), and fail any token request still waiting.
     @objc public func releaseDownloads() {
         guard !released else { return }
         released = true
         if opened { WolvyDownloads.shared.removeListener(self) }
+        uninstallProvider()
         for continuation in pending.values {
             continuation.resume(throwing: TokenError(errorDescription: "React Native is gone."))
         }
@@ -81,11 +93,13 @@ public final class WolvyRNDownloads: NSObject, WolvyDownloadListener {
             switch command {
             case "listen": _ = downloads(); resolve(nil)
             case "download":
+                // The video's own provider stays in JavaScript: the core gets none with the video.
                 let video = try WolvyVideo(
                     videoId: id,
-                    accountId: Int64((args["accountId"] as? NSNumber)?.doubleValue ?? 0),
-                    viewerToken: args["viewerToken"] as? String ?? "",
-                    tokenProvider: (args["hasTokenProvider"] as? Bool ?? false) ? tokenProvider() : nil)
+                    accountId: try WolvyRNPlayer.accountId(args["accountId"]),
+                    viewerToken: args["viewerToken"] as? String ?? "")
+                // hasTokenProvider: JavaScript has a provider (the global one or a video's).
+                if args["hasTokenProvider"] as? Bool ?? false { installProvider() } else { uninstallProvider() }
                 try downloads().download(video, maxHeight: (args["maxHeight"] as? NSNumber)?.intValue ?? WolvyDownloads.defaultMaxHeight)
                 resolve(nil)
             case "pause": downloads().pause(id); resolve(nil)
@@ -96,7 +110,7 @@ public final class WolvyRNDownloads: NSObject, WolvyDownloadListener {
             case "get": resolve(downloads().get(id).map { WolvyRNPlayer.json(Self.map($0)) } ?? "null")
             case "sync": downloads().sync(); resolve(nil)
             case "setTokenProvider":
-                downloads().tokenProvider = (args["enabled"] as? Bool ?? false) ? tokenProvider() : nil
+                if args["enabled"] as? Bool ?? false { installProvider() } else { uninstallProvider() }
                 resolve(nil)
             default:
                 reject(WolvyError.Code.failed.rawValue, "Unknown command \(command).", nil)
@@ -118,7 +132,27 @@ public final class WolvyRNDownloads: NSObject, WolvyDownloadListener {
         }
     }
 
-    // MARK: - Tokens for renewals: asks JavaScript (30 s at most)
+    // MARK: - Tokens: one provider for the core, which asks JavaScript with the video id
+
+    /// JavaScript has a provider: the core's `tokenProvider` becomes this object's. JavaScript picks
+    /// the video's own provider or `WolvyDownloads.tokenProvider`; the providers stay there.
+    private func installProvider() {
+        Self.owners.removeAll { $0.value == nil || $0.value === self }
+        Self.owners.append(WeakOwner(self))
+        downloads().tokenProvider = tokenProvider()
+    }
+
+    /// JavaScript has none, or is gone: when the core's `tokenProvider` is this object's, it becomes
+    /// the one of the React Native instance before that still has one, or none. Another instance's
+    /// provider is left alone.
+    private func uninstallProvider() {
+        Self.owners.removeAll { $0.value == nil }
+        let current = Self.owners.last?.value === self
+        Self.owners.removeAll { $0.value === self }
+        if current { Self.core().tokenProvider = Self.owners.last?.value?.tokenProvider() }
+    }
+
+    // MARK: - Asking JavaScript (30 s at most)
 
     private struct TokenError: LocalizedError {
         let errorDescription: String?
@@ -141,7 +175,7 @@ public final class WolvyRNDownloads: NSObject, WolvyDownloadListener {
                                 .resume(throwing: TokenError(errorDescription: "The app's token provider did not answer in 30 s."))
                         }
                     }
-                    self.onTokenRequest?(id, video.videoId, Double(video.accountId), video.viewerToken)
+                    self.onTokenRequest?(id, video.videoId, Double(video.accountId))
                 }
             }
         }

@@ -120,7 +120,7 @@ export interface WolvyVideoInfo {
   chapters: { start: number; end: number; title: string }[];
   moments: { timestamp: number; label: string }[];
   viewerId: string | null;
-  /** 0xAARRGGBB, or null. */
+  /** The account's player colour as 0xAARRGGBB, a positive number (0xff1e88e5 for #1E88E5) on Android and iOS alike, or null. */
   playerColor: number | null;
   poster: string | null;
 }
@@ -202,15 +202,32 @@ export function parseEvent(name: string, json: string): WolvyEvent | null {
   return null;
 }
 
-/** Throws WolvyError('invalid_argument') when a value is not usable. */
-export function checkVideo(v: WolvyVideo): WolvyVideo {
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(v.videoId)) {
+/** A video id: 1 to 64 letters, digits, "-" or "_". Throws WolvyError('invalid_argument') otherwise. */
+export function checkVideoId(videoId: unknown): string {
+  // The type first: a regular expression would read undefined as "undefined".
+  if (typeof videoId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(videoId)) {
     throw new WolvyError(
       'invalid_argument',
       'videoId must be 1 to 64 letters, digits, "-" or "_".'
     );
   }
-  if (!Number.isInteger(v.accountId) || v.accountId <= 0) {
+  return videoId;
+}
+
+/**
+ * Throws WolvyError('invalid_argument') when a value is not usable. Checks the types too: the
+ * native side trusts what JavaScript gives it.
+ */
+export function checkVideo(v: WolvyVideo): WolvyVideo {
+  if (v == null || typeof v !== 'object') {
+    throw new WolvyError(
+      'invalid_argument',
+      'video must be an object with videoId, accountId and viewerToken.'
+    );
+  }
+  checkVideoId(v.videoId);
+  // A safe integer: larger numbers lose digits on their way to the native side.
+  if (!Number.isSafeInteger(v.accountId) || v.accountId <= 0) {
     throw new WolvyError(
       'invalid_argument',
       'accountId must be a positive whole number.'
@@ -222,7 +239,40 @@ export function checkVideo(v: WolvyVideo): WolvyVideo {
       'viewerToken is required: sign it on your server.'
     );
   }
+  if (v.tokenProvider != null && typeof v.tokenProvider !== 'function') {
+    throw new WolvyError(
+      'invalid_argument',
+      'tokenProvider must be a function.'
+    );
+  }
   return v;
+}
+
+/** maxHeight for a download: a finite number (the native side checks its range). */
+export function checkMaxHeight(maxHeight: unknown): number {
+  if (typeof maxHeight !== 'number' || !Number.isFinite(maxHeight)) {
+    throw new WolvyError('invalid_argument', 'maxHeight must be a number.');
+  }
+  return maxHeight;
+}
+
+/** An error's message for the native side: never empty, so it is never read as "no error". */
+export function errorMessage(e: unknown): string {
+  const m = e instanceof Error ? e.message : typeof e === 'string' ? e : '';
+  return typeof m === 'string' && m !== '' ? m : 'The token provider failed.';
+}
+
+/**
+ * What a token provider gave, as the native side takes it: a token, or '' and an error message.
+ * null, undefined and '' mean no token; anything else that is not a string is an error.
+ */
+export function tokenAnswer(value: unknown): { token: string; error: string } {
+  if (value == null || value === '') return { token: '', error: '' };
+  if (typeof value === 'string') return { token: value, error: '' };
+  return {
+    token: '',
+    error: `The token provider gave a ${typeof value}, not a string.`,
+  };
 }
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -270,7 +320,7 @@ export function videoFromEmbedUrl(
     );
   }
   const account = Number(decodeBase64(decodeURIComponent(m[2] ?? '')) ?? NaN);
-  if (!Number.isInteger(account) || account <= 0) {
+  if (!Number.isSafeInteger(account) || account <= 0) {
     throw new WolvyError(
       'invalid_argument',
       'The second part of the path is not a base64 account id.'
@@ -282,6 +332,99 @@ export function videoFromEmbedUrl(
     viewerToken: decodeURIComponent(vt[1]),
     tokenProvider,
   });
+}
+
+/**
+ * A player asks for a fresh token for `videoId`: asks the loaded video's tokenProvider. `ref`
+ * holds the loaded video. A request for another video (one that load() replaced) gets an
+ * error, never this video's token. The fresh token goes to the native player only: it is not
+ * kept here. Gives the token, or '' and an error message.
+ */
+export async function answerTokenRequest(
+  videoId: string,
+  ref: { readonly current: WolvyVideo | undefined }
+): Promise<{ token: string; error: string }> {
+  const v = ref.current;
+  if (v && v.videoId !== videoId) {
+    return { token: '', error: 'The video changed.' };
+  }
+  const provider = v?.tokenProvider;
+  if (!v || typeof provider !== 'function') {
+    return { token: '', error: 'No token provider.' };
+  }
+  try {
+    return tokenAnswer(await provider(v));
+  } catch (err) {
+    return { token: '', error: errorMessage(err) };
+  }
+}
+
+/**
+ * The download token providers: WolvyDownloads.tokenProvider and those that downloads were
+ * started with, by video id. Keeps only what a renewal needs to ask a provider (the video id,
+ * the account id and the provider), never a token. The native side asks JavaScript with the
+ * video id while `any` is true; the providers themselves stay here.
+ */
+export class DownloadTokenProviders {
+  /** WolvyDownloads.tokenProvider: for the videos without their own. */
+  global: WolvyTokenProvider | null = null;
+
+  private readonly videos = new Map<
+    string,
+    { accountId: number; tokenProvider: WolvyTokenProvider }
+  >();
+
+  /** Keeps the video's own provider, or forgets an earlier one when it has none. */
+  track(video: WolvyVideo): void {
+    if (video.tokenProvider) {
+      this.videos.set(video.videoId, {
+        accountId: video.accountId,
+        tokenProvider: video.tokenProvider,
+      });
+    } else {
+      this.videos.delete(video.videoId);
+    }
+  }
+
+  forget(videoId: string): void {
+    this.videos.delete(videoId);
+  }
+
+  forgetAll(): void {
+    this.videos.clear();
+  }
+
+  /** How many videos have their own provider. */
+  get size(): number {
+    return this.videos.size;
+  }
+
+  /** Whether there is any provider (the global one or a video's): then the native side asks. */
+  get any(): boolean {
+    return this.global != null || this.videos.size > 0;
+  }
+
+  /**
+   * A renewal of `videoId` needs a token: the video's own provider, else the global one, and the
+   * video to give it. Its viewerToken is a placeholder ('-'): the token kept with the download
+   * stays on the native side. Null when there is no provider.
+   */
+  forRenewal(
+    videoId: string,
+    accountId: number
+  ): { provider: WolvyTokenProvider; video: WolvyVideo } | null {
+    const known = this.videos.get(videoId);
+    const provider = known?.tokenProvider ?? this.global;
+    if (!provider) return null;
+    const account =
+      Number.isSafeInteger(accountId) && accountId > 0
+        ? accountId
+        : (known?.accountId ?? accountId);
+    return {
+      provider,
+      video: { videoId, accountId: account, viewerToken: '-' },
+    };
+  }
 }
 
 /** The speeds the player offers: the only values setPlaybackRate accepts. */
@@ -388,6 +531,21 @@ export function parseDownloads(json: string): WolvyDownload[] {
         .filter((d) => d != null && typeof d === 'object')
         .map((d) => toDownload(d as Record<string, unknown>))
     : [];
+}
+
+/** 0xAARRGGBB as a positive number, whatever sign the native side gave it. Null when not a number. */
+export function argbColor(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+  const u32 = 2 ** 32;
+  return ((value % u32) + u32) % u32;
+}
+
+/** getVideoInfo()'s answer: null before the video is loaded. */
+export function parseVideoInfo(json: string): WolvyVideoInfo | null {
+  const d = parseJson(json);
+  if (d == null || typeof d !== 'object' || Array.isArray(d)) return null;
+  const info = d as WolvyVideoInfo;
+  return { ...info, playerColor: argbColor(info.playerColor) };
 }
 
 /** get()'s answer: null when there is no such download. */

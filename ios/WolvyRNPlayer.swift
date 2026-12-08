@@ -4,27 +4,13 @@ import UIKit
 /// One <WolvyPlayer>: a WolvyPlayer and WolvyPlayerView from the Wolvy iOS SDK (in WolvyCore).
 /// No playback logic here: the module's commands go to the core; events and token requests go to
 /// JavaScript, with the same names and data as on Android. The Fabric view (WolvyPlayerComponentView.mm)
-/// shows it and the TurboModule (WolvyPlayerModule.mm) finds it by its React tag.
+/// shows it, and the TurboModule (WolvyPlayerModule.mm) finds that view by its React tag among its
+/// own React Native instance's views.
 @objc(WolvyRNPlayer)
 @MainActor
 public final class WolvyRNPlayer: UIView, WolvyPlayerListener {
     /// This package's version, sent to Wolvy in X-Wolvy-SDK.
     static let version = "1.0.0"
-
-    private static let registry = NSMapTable<NSNumber, WolvyRNPlayer>.strongToWeakObjects()
-
-    /// The player of the view with this React tag, while it is mounted.
-    @objc public static func find(_ tag: Int) -> WolvyRNPlayer? { registry.object(forKey: NSNumber(value: tag)) }
-
-    /// Set by the Fabric view: registers this player under its tag.
-    @objc public var reactTag: Int = 0 {
-        didSet {
-            if oldValue != 0, Self.registry.object(forKey: NSNumber(value: oldValue)) === self {
-                Self.registry.removeObject(forKey: NSNumber(value: oldValue))
-            }
-            if reactTag != 0 { Self.registry.setObject(self, forKey: NSNumber(value: reactTag)) }
-        }
-    }
 
     /// Every player event: its web name and its data as JSON.
     @objc public var onEvent: ((String, String) -> Void)?
@@ -57,7 +43,6 @@ public final class WolvyRNPlayer: UIView, WolvyPlayerListener {
     @objc public func releasePlayer() {
         guard !released else { return }
         released = true
-        reactTag = 0
         for continuation in pending.values {
             continuation.resume(throwing: TokenError(errorDescription: "The view was removed."))
         }
@@ -73,12 +58,16 @@ public final class WolvyRNPlayer: UIView, WolvyPlayerListener {
     @objc public func run(_ command: String, args: [String: Any],
                           resolve: @escaping (Any?) -> Void,
                           reject: @escaping (String, String, String?) -> Void) {
+        guard !released else {
+            reject(WolvyError.Code.destroyed.rawValue, "The player view is not mounted.", nil)
+            return
+        }
         do {
             switch command {
             case "load":
                 let video = try WolvyVideo(
                     videoId: args["videoId"] as? String ?? "",
-                    accountId: Int64((args["accountId"] as? NSNumber)?.doubleValue ?? 0),
+                    accountId: try Self.accountId(args["accountId"]),
                     viewerToken: args["viewerToken"] as? String ?? "",
                     tokenProvider: (args["hasTokenProvider"] as? Bool ?? false) ? tokenProvider() : nil)
                 let preferDownload = args["preferDownload"] as? Bool ?? true
@@ -181,6 +170,14 @@ public final class WolvyRNPlayer: UIView, WolvyPlayerListener {
         send("error", ["code": error.code.rawValue, "message": error.message, "reason": Self.null(error.reason)])
     }
     public func onCaptionCue(_ text: String?) { send("captioncue", ["text": Self.null(text)]) }
+
+    /// An account id from JavaScript: a positive whole number that fits in Int64, else invalid_argument.
+    static func accountId(_ value: Any?) throws -> Int64 {
+        guard let number = (value as? NSNumber)?.doubleValue, let id = Int64(exactly: number), id > 0 else {
+            throw WolvyError(.invalidArgument, "accountId must be a positive whole number.")
+        }
+        return id
+    }
 
     // MARK: - JSON (nil is null)
 

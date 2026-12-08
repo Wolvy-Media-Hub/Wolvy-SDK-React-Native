@@ -153,6 +153,10 @@ internal class WolvyRNEvent(surfaceId: Int, viewTag: Int, private val name: Stri
     Event<WolvyRNEvent>(surfaceId, viewTag) {
     override fun getEventName(): String = name
     override fun getEventData(): WritableMap = payload
+    // Every event counts: React Native would otherwise keep only the last one of this name per
+    // view in a frame (all player events share topWolvyEvent: a progress before ended, a pause
+    // before error, a token request).
+    override fun canCoalesce(): Boolean = false
 }
 
 internal fun State.json(): JSONObject = JSONObject()

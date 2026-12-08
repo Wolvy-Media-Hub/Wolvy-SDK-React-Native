@@ -1,5 +1,6 @@
 package net.wolvy.player.reactnative
 
+import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -14,6 +15,7 @@ import net.wolvy.player.WolvyVideo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -51,16 +53,26 @@ class WolvyDownloadsModule(context: ReactApplicationContext) : NativeWolvyDownlo
             } catch (e: IllegalArgumentException) {
                 promise.reject(WolvyError.Code.INVALID_ARGUMENT.value, e.message)
             } catch (e: IllegalStateException) {
-                // WolvyDownloadService is not declared in the app's AndroidManifest.xml.
-                promise.reject(WolvyError.Code.FAILED.value, e.message,
-                    Arguments.createMap().apply { putString("reason", "download_service_missing") })
+                if (isServiceMissing(e)) {
+                    promise.reject(WolvyError.Code.FAILED.value, e.message,
+                        Arguments.createMap().apply { putString("reason", "download_service_missing") })
+                } else {
+                    promise.reject(WolvyError.Code.FAILED.value, e.message ?: e.javaClass.simpleName)
+                }
+            } catch (e: Exception) {
+                // Anything else still settles the promise instead of crashing the app.
+                promise.reject(WolvyError.Code.FAILED.value, e.message ?: e.javaClass.simpleName)
             }
         }
     }
 
+    /** hasTokenProvider: JavaScript has a download token provider (the global one or a video's). */
     override fun download(videoId: String, accountId: Double, viewerToken: String, hasTokenProvider: Boolean, maxHeight: Double, promise: Promise) =
         run(promise) { d ->
-            d.download(WolvyVideo(videoId, accountId.toLong(), viewerToken, if (hasTokenProvider) tokenProvider else null), maxHeight.toInt())
+            // The video's own provider stays in JavaScript: the core gets none with the video.
+            val video = WolvyVideo(videoId, accountId.toLong(), viewerToken, null)
+            if (hasTokenProvider) installProvider(d) else uninstallProvider()
+            d.download(video, maxHeight.toInt())
             null
         }
 
@@ -72,15 +84,44 @@ class WolvyDownloadsModule(context: ReactApplicationContext) : NativeWolvyDownlo
     override fun get(videoId: String, promise: Promise) = run(promise) { d -> d.get(videoId)?.json()?.toString() ?: "null" }
     override fun sync(promise: Promise) = run(promise) { d -> d.sync(); null }
 
-    override fun listen() {
-        UiThreadUtil.runOnUiThread { downloads() }
+    override fun listen() = runQuietly("listen") { downloads() }
+
+    /** enabled: JavaScript has a download token provider (the global one or a video's). */
+    override fun setTokenProvider(enabled: Boolean) = runQuietly("setTokenProvider") {
+        if (enabled) installProvider(downloads()) else uninstallProvider()
     }
 
-    override fun setTokenProvider(enabled: Boolean) {
-        UiThreadUtil.runOnUiThread { downloads().tokenProvider = if (enabled) tokenProvider else null }
+    /** For the methods without a promise: on the main thread, and nothing thrown reaches its looper. */
+    private fun runQuietly(name: String, action: () -> Unit) {
+        UiThreadUtil.runOnUiThread {
+            try {
+                action()
+            } catch (e: Exception) {
+                Log.w(TAG, "$name: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
-    // Tokens for renewals: asks JavaScript.
+    // Tokens: one provider for the core, which asks JavaScript with the video id. JavaScript picks
+    // the video's own provider or WolvyDownloads.tokenProvider; the providers stay there.
+
+    /** Main thread. JavaScript has a provider: the core's tokenProvider becomes this module's. */
+    private fun installProvider(d: WolvyDownloads) {
+        owners.removeAll { it.get().let { o -> o == null || o === this } }
+        owners.add(WeakReference(this))
+        d.tokenProvider = tokenProvider
+    }
+
+    /**
+     * Main thread. JavaScript has none, or is gone: when the core's tokenProvider is still this
+     * module's, it becomes the one of the React Native instance before that still has one, or none.
+     * Another instance's provider is left alone.
+     */
+    private fun uninstallProvider() {
+        owners.removeAll { it.get().let { o -> o == null || o === this } }
+        val d = downloads ?: return
+        if (d.tokenProvider === tokenProvider) d.tokenProvider = owners.lastOrNull()?.get()?.tokenProvider
+    }
 
     /** Runs on the downloads' background thread; JavaScript answers with resolveViewerToken. */
     private val tokenProvider = ViewerTokenProvider { video ->
@@ -94,7 +135,7 @@ class WolvyDownloadsModule(context: ReactApplicationContext) : NativeWolvyDownlo
                 putInt("requestId", id)
                 putString("videoId", video.videoId)
                 putDouble("accountId", video.accountId.toDouble())
-                putString("viewerToken", video.viewerToken)
+                // The token kept with the download stays here: JavaScript gets a placeholder.
             })
         }
         try {
@@ -131,13 +172,32 @@ class WolvyDownloadsModule(context: ReactApplicationContext) : NativeWolvyDownlo
 
     override fun invalidate() {
         invalidated = true
-        UiThreadUtil.runOnUiThread { downloads?.removeListener(this) }
+        UiThreadUtil.runOnUiThread {
+            try {
+                downloads?.removeListener(this)
+                // This module's provider fails from now on: the core stops asking it.
+                uninstallProvider()
+            } catch (e: Exception) {
+                Log.w(TAG, "invalidate: ${e.javaClass.simpleName}")
+            }
+        }
         pending.values.forEach { (latch, slot) -> slot[1] = "React Native is gone."; latch.countDown() }
         super.invalidate()
     }
 
     companion object {
+        /**
+         * The modules whose JavaScript has a download token provider, oldest first (main thread).
+         * The newest one's is the core's tokenProvider.
+         */
+        private val owners = ArrayList<WeakReference<WolvyDownloadsModule>>()
+
         const val NAME = "WolvyDownloadsModule"
+        private const val TAG = "WolvyPlayer"
+
+        /** The core's IllegalStateException when WolvyDownloadService is not declared in the app's manifest. */
+        internal fun isServiceMissing(e: IllegalStateException): Boolean =
+            e.message?.contains("WolvyDownloadService") == true
     }
 }
 

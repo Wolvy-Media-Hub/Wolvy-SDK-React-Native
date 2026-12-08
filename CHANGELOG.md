@@ -6,6 +6,18 @@
 - **Offline downloads**, from the Wolvy Android SDK 1.0.0 and iOS SDK 1.0.0: `WolvyDownloads` (`download`, `pause`, `resume`, `remove`, `removeAll`, `list`, `get`, `sync`, `tokenProvider`, `addListener`). A viewer downloads a video and plays it offline until its licence ends; the account, your server (`allow_download` on the viewer token) and app protection decide who may. The downloads belong to the native side, so they go on with no screen open (and in the background on iOS).
 - `<WolvyPlayer>` and `load()` play the downloaded copy when there is one; `preferDownload` false streams.
 - Android: declare `WolvyDownloadService` in the app's manifest to download (README). iOS: pass `handleEventsForBackgroundURLSession` on to `WolvyRNDownloads` in the app delegate (README).
+- A player's token request for a video that `load()` has since replaced gets an error, never the new video's token, and a token that arrives late no longer brings the earlier video back.
+- `accountId` must be a safe integer (`Number.isSafeInteger`), also in `videoFromEmbedUrl`; a larger number is refused with `invalid_argument` (on iOS it used to stop the app).
+- Download renewals no longer send the token kept with a download to JavaScript: the token provider gets the video id, the account id and `viewerToken: '-'`. `WolvyDownloads` keeps no viewer tokens in memory, and `remove()` and `removeAll()` forget the video's own token provider.
+- Download token providers stay in JavaScript: the native side asks JavaScript with the video id, and JavaScript picks the video's own provider or `WolvyDownloads.tokenProvider`. When React Native reloads or an instance goes away, only its own provider is dropped on the native side (another instance's stays); the new one applies once a provider is set again.
+- A fresh token from a player's `tokenProvider` goes to the native player only: JavaScript no longer keeps it, and the provider gets the video as it was loaded.
+- Values of the wrong type (a missing or non-string `videoId` or `viewerToken`, a `tokenProvider` that is not a function, a `maxHeight` that is not a number) are refused with `invalid_argument` before they reach the native side, also in `pause`, `resume`, `remove` and `get`; on iOS they could stop the app. A token provider that gives something other than a string answers the native side with an error.
+- Android: every player event reaches JavaScript; React Native could merge several of a frame into the last one (for example a `progress` just before `ended`).
+- Android: an unexpected native error while opening the downloads, switching the download token provider or answering a token request no longer stops the app.
+- iOS: a player is found only among its own React Native instance's views, so two instances in one app never reach each other's players or tokens.
+- `getVideoInfo()`'s `playerColor` is a positive 0xAARRGGBB on Android too (it was negative there), as on iOS.
+- iOS: the player is released as soon as React Native is done with its view.
+- Android: an unexpected native error rejects the promise with `failed` instead of stopping the app, and `download_service_missing` is given only when `WolvyDownloadService` is not declared.
 - iOS core copy: Wolvy-SDK-iOS 1.0.0 (`ios/CORE_VERSION`).
 
 ## 0.3.0

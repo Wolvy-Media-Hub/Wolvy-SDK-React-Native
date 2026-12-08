@@ -1,9 +1,14 @@
 import NativeDownloads from './NativeWolvyDownloadsModule';
 import {
+  checkMaxHeight,
   checkVideo,
+  checkVideoId,
+  DownloadTokenProviders,
+  errorMessage,
   parseDownload,
   parseDownloadEvent,
   parseDownloads,
+  tokenAnswer,
   toWolvyError,
   type WolvyDownload,
   type WolvyDownloadEvent,
@@ -42,9 +47,9 @@ class Downloads {
   /** The quality download() takes when none is named. */
   readonly defaultMaxHeight = 720;
 
-  private readonly videos = new Map<string, WolvyVideo>();
+  /** The token providers (the global one and the videos'): no tokens are kept here. */
+  private readonly providers = new DownloadTokenProviders();
   private readonly listeners = new Set<(event: WolvyDownloadEvent) => void>();
-  private provider: WolvyTokenProvider | null = null;
   private subscribed = false;
 
   /**
@@ -54,12 +59,12 @@ class Downloads {
    * that allows downloads.
    */
   get tokenProvider(): WolvyTokenProvider | null {
-    return this.provider;
+    return this.providers.global;
   }
   set tokenProvider(provider: WolvyTokenProvider | null) {
-    this.provider = provider;
+    this.providers.global = provider ?? null;
     this.subscribe();
-    NativeDownloads.setTokenProvider(provider != null);
+    this.tellNative();
   }
 
   /**
@@ -73,32 +78,43 @@ class Downloads {
     maxHeight = this.defaultMaxHeight
   ): Promise<void> {
     checkVideo(video);
-    this.videos.set(video.videoId, video);
+    checkMaxHeight(maxHeight);
+    this.providers.track(video);
+    // The video's own provider stays here: the native side asks JavaScript while there is any.
     await this.call(() =>
       NativeDownloads.download(
         video.videoId,
         video.accountId,
         video.viewerToken,
-        video.tokenProvider != null,
+        this.providers.any,
         maxHeight
       )
     );
   }
 
-  pause(videoId: string): Promise<void> {
+  async pause(videoId: string): Promise<void> {
+    checkVideoId(videoId);
     return this.call(() => NativeDownloads.pause(videoId));
   }
 
-  resume(videoId: string): Promise<void> {
+  async resume(videoId: string): Promise<void> {
+    checkVideoId(videoId);
     return this.call(() => NativeDownloads.resume(videoId));
   }
 
   /** Deletes the files and the licence, and tells Wolvy (now or when next online), which frees the viewer's device. */
-  remove(videoId: string): Promise<void> {
+  async remove(videoId: string): Promise<void> {
+    checkVideoId(videoId);
+    const had = this.providers.any;
+    this.providers.forget(videoId);
+    if (had && !this.providers.any) this.tellNative();
     return this.call(() => NativeDownloads.remove(videoId));
   }
 
-  removeAll(): Promise<void> {
+  async removeAll(): Promise<void> {
+    const had = this.providers.any;
+    this.providers.forgetAll();
+    if (had && !this.providers.any) this.tellNative();
     return this.call(() => NativeDownloads.removeAll());
   }
 
@@ -108,6 +124,7 @@ class Downloads {
   }
 
   async get(videoId: string): Promise<WolvyDownload | null> {
+    checkVideoId(videoId);
     return parseDownload(await this.call(() => NativeDownloads.get(videoId)));
   }
 
@@ -138,6 +155,15 @@ class Downloads {
     }
   }
 
+  /** Whether the native side may ask JavaScript for tokens: while there is any provider. */
+  private tellNative() {
+    try {
+      NativeDownloads.setTokenProvider(this.providers.any);
+    } catch {
+      // The next download() tells it again.
+    }
+  }
+
   private subscribe() {
     if (this.subscribed) return;
     this.subscribed = true;
@@ -145,28 +171,23 @@ class Downloads {
       const e = parseDownloadEvent(name, data);
       if (e) for (const l of [...this.listeners]) l(e);
     });
-    NativeDownloads.onTokenRequest(
-      ({ requestId, videoId, accountId, viewerToken }) => {
-        const known = this.videos.get(videoId);
-        const provider = known?.tokenProvider ?? this.provider;
-        if (!provider) {
-          NativeDownloads.resolveViewerToken(requestId, '', '');
-          return;
-        }
-        Promise.resolve()
-          .then(() => provider(known ?? { videoId, accountId, viewerToken }))
-          .then((token) =>
-            NativeDownloads.resolveViewerToken(requestId, token ?? '', '')
-          )
-          .catch((e: unknown) =>
-            NativeDownloads.resolveViewerToken(
-              requestId,
-              '',
-              e instanceof Error ? e.message : String(e) || 'failed'
-            )
-          );
+    NativeDownloads.onTokenRequest(({ requestId, videoId, accountId }) => {
+      const ask = this.providers.forRenewal(videoId, accountId);
+      if (!ask) {
+        NativeDownloads.resolveViewerToken(requestId, '', '');
+        return;
       }
-    );
+      // Only a string reaches the native side: it trusts what JavaScript gives it.
+      Promise.resolve()
+        .then(() => ask.provider(ask.video))
+        .then(
+          (token) => tokenAnswer(token),
+          (e: unknown) => ({ token: '', error: errorMessage(e) })
+        )
+        .then(({ token, error }) =>
+          NativeDownloads.resolveViewerToken(requestId, token, error)
+        );
+    });
   }
 }
 

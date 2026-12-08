@@ -17,8 +17,10 @@ import {
 import NativeModule from './NativeWolvyPlayerModule';
 import NativeView from './WolvyPlayerViewNativeComponent';
 import {
+  answerTokenRequest,
   checkVideo,
   parseEvent,
+  parseVideoInfo,
   toState,
   toWolvyError,
   WolvyError,
@@ -181,9 +183,7 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
             await call((t) => NativeModule.getProgress(t))
           ) as WolvyProgress,
         getVideoInfo: async () =>
-          JSON.parse(
-            await call((t) => NativeModule.getVideoInfo(t))
-          ) as WolvyVideoInfo | null,
+          parseVideoInfo(await call((t) => NativeModule.getVideoInfo(t))),
       }),
       [call, load]
     );
@@ -256,36 +256,17 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
 
     const onTokenRequest = useCallback(
       async (e: { nativeEvent: { requestId: number; videoId: string } }) => {
-        const { requestId } = e.nativeEvent;
+        const { requestId, videoId } = e.nativeEvent;
         let viewTag: number;
         try {
           viewTag = tag();
         } catch {
           return;
         }
-        const v = videoRef.current;
-        const provider = v?.tokenProvider;
-        if (!v || !provider) {
-          NativeModule.resolveViewerToken(
-            viewTag,
-            requestId,
-            '',
-            'No token provider.'
-          );
-          return;
-        }
-        try {
-          const token = await provider(v);
-          if (token) videoRef.current = { ...v, viewerToken: token };
-          NativeModule.resolveViewerToken(viewTag, requestId, token ?? '', '');
-        } catch (err) {
-          NativeModule.resolveViewerToken(
-            viewTag,
-            requestId,
-            '',
-            err instanceof Error ? err.message : 'The token provider failed.'
-          );
-        }
+        // Answers only for the video asked about, even when load() switched videos meanwhile,
+        // and only with a string (the native side trusts what JavaScript gives it).
+        const { token, error } = await answerTokenRequest(videoId, videoRef);
+        NativeModule.resolveViewerToken(viewTag, requestId, token, error);
       },
       [tag]
     );

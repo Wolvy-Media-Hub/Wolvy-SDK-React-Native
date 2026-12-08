@@ -10,17 +10,23 @@ export type DownloadEventPayload = {
   data: string;
 };
 
-/** A renewal needs a fresh viewer token: answer with resolveViewerToken(requestId, …). */
+/**
+ * A renewal needs a fresh viewer token: answer with resolveViewerToken(requestId, …). The token
+ * kept with the download stays on the native side.
+ */
 export type DownloadTokenRequestPayload = {
   requestId: CodegenTypes.Int32;
   videoId: string;
   accountId: CodegenTypes.Double;
-  viewerToken: string;
 };
 
 /**
  * The app's offline downloads (the core's WolvyDownloads). Getters answer JSON strings.
  * Promises reject with the web Player API's error codes, and the reason in userInfo.
+ *
+ * Token providers stay in JavaScript. hasTokenProvider (download) and enabled
+ * (setTokenProvider) say whether JavaScript has any (WolvyDownloads.tokenProvider or a video's):
+ * while it does, the core asks this module, which asks JavaScript with the video id.
  */
 export interface Spec extends TurboModule {
   download(
@@ -41,7 +47,7 @@ export interface Spec extends TurboModule {
   sync(): Promise<void>;
   /** Opens the downloads, so their events start (apps that only stream never open them). */
   listen(): void;
-  /** Whether renewals may ask JavaScript for a token (onTokenRequest) when the kept one expired. */
+  /** Whether the downloads may ask JavaScript for a token (onTokenRequest): JavaScript has a provider. */
   setTokenProvider(enabled: boolean): void;
   /** The answer to an onTokenRequest: a token, or '' with an error message. */
   resolveViewerToken(requestId: number, token: string, error: string): void;

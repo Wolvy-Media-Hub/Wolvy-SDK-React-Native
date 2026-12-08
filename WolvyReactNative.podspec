@@ -15,6 +15,7 @@ Pod::Spec.new do |s|
   s.platforms    = { :ios => "15.1" }
   s.source       = { :git => "https://github.com/Wolvy-Media-Hub/Wolvy-SDK-React-Native.git", :tag => "v#{s.version}" }
   s.source_files = "ios/**/*.{h,m,mm,swift}"
+  s.resource_bundles = { "WolvyReactNativePrivacy" => ["ios/WolvyCore/PrivacyInfo.xcprivacy"] }
   # The Objective-C++ glue stays out of the module Swift sees (its headers lead to C++).
   s.private_header_files = "ios/**/*.h"
   s.frameworks   = "AVFoundation", "UIKit"

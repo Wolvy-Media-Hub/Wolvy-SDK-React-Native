@@ -19,6 +19,13 @@
 @interface WolvyDownloadsModule : NativeWolvyDownloadsModuleSpecBase <NativeWolvyDownloadsModuleSpec, RCTInvalidating>
 @end
 
+/// A string argument from JavaScript, or @"": iOS TurboModules don't check types, so a JavaScript
+/// null, undefined or object can arrive where a string is declared.
+static NSString *WolvyString(id value)
+{
+  return [value isKindOfClass:[NSString class]] ? (NSString *)value : @"";
+}
+
 @implementation WolvyDownloadsModule {
   WolvyRNDownloads *_downloads;
 }
@@ -45,14 +52,9 @@ RCT_EXPORT_MODULE()
     _downloads.onEvent = ^(NSString *name, NSString *data) {
       [weakSelf send:@"onDownloadEvent" value:@{@"name" : name, @"data" : data}];
     };
-    _downloads.onTokenRequest = ^(NSInteger requestId, NSString *videoId, double accountId, NSString *viewerToken) {
+    _downloads.onTokenRequest = ^(NSInteger requestId, NSString *videoId, double accountId) {
       [weakSelf send:@"onTokenRequest"
-               value:@{
-                 @"requestId" : @(requestId),
-                 @"videoId" : videoId,
-                 @"accountId" : @(accountId),
-                 @"viewerToken" : viewerToken
-               }];
+               value:@{@"requestId" : @(requestId), @"videoId" : videoId, @"accountId" : @(accountId)}];
     };
   }
   return _downloads;
@@ -96,9 +98,9 @@ RCT_EXPORT_MODULE()
 {
   [self run:@"download"
          args:@{
-           @"videoId" : videoId,
+           @"videoId" : WolvyString(videoId),
            @"accountId" : @(accountId),
-           @"viewerToken" : viewerToken,
+           @"viewerToken" : WolvyString(viewerToken),
            @"hasTokenProvider" : @(hasTokenProvider),
            @"maxHeight" : @(maxHeight)
          }
@@ -108,17 +110,17 @@ RCT_EXPORT_MODULE()
 
 - (void)pause:(NSString *)videoId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
-  [self run:@"pause" args:@{@"videoId" : videoId} resolve:resolve reject:reject];
+  [self run:@"pause" args:@{@"videoId" : WolvyString(videoId)} resolve:resolve reject:reject];
 }
 
 - (void)resume:(NSString *)videoId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
-  [self run:@"resume" args:@{@"videoId" : videoId} resolve:resolve reject:reject];
+  [self run:@"resume" args:@{@"videoId" : WolvyString(videoId)} resolve:resolve reject:reject];
 }
 
 - (void)remove:(NSString *)videoId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
-  [self run:@"remove" args:@{@"videoId" : videoId} resolve:resolve reject:reject];
+  [self run:@"remove" args:@{@"videoId" : WolvyString(videoId)} resolve:resolve reject:reject];
 }
 
 - (void)removeAll:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
@@ -133,7 +135,7 @@ RCT_EXPORT_MODULE()
 
 - (void)get:(NSString *)videoId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
-  [self run:@"get" args:@{@"videoId" : videoId} resolve:resolve reject:reject];
+  [self run:@"get" args:@{@"videoId" : WolvyString(videoId)} resolve:resolve reject:reject];
 }
 
 - (void)sync:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
@@ -163,7 +165,7 @@ RCT_EXPORT_MODULE()
 
 - (void)resolveViewerToken:(double)requestId token:(NSString *)token error:(NSString *)error
 {
-  [_downloads resolveToken:(NSInteger)requestId token:token error:error];
+  [_downloads resolveToken:(NSInteger)requestId token:WolvyString(token) error:WolvyString(error)];
 }
 
 - (void)invalidate
