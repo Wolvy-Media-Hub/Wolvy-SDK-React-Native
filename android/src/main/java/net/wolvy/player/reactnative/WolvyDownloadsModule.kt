@@ -1,5 +1,8 @@
 package net.wolvy.player.reactnative
 
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -14,6 +17,7 @@ import net.wolvy.player.WolvyError
 import net.wolvy.player.WolvyVideo
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
@@ -23,8 +27,12 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * JavaScript's WolvyDownloads: the Wolvy Android SDK's WolvyDownloads. No download logic here:
- * commands go to the core on the main thread, events and token requests go to JavaScript. The
- * core is opened on the first call, so apps that only stream never open the download cache.
+ * commands go to the core on the main thread, events and token requests go to JavaScript.
+ *
+ * React Native makes this module when it starts (needsEagerInit), and the core is opened then if
+ * this app has downloaded before, so unfinished downloads go on and offline plays, revocations and
+ * renewals are handled from the app's start. Otherwise it is opened on the first call: apps that
+ * only stream never open the download cache.
  */
 @ReactModule(name = WolvyDownloadsModule.NAME)
 class WolvyDownloadsModule(context: ReactApplicationContext) : NativeWolvyDownloadsModuleSpec(context), WolvyDownloadListener {
@@ -36,6 +44,17 @@ class WolvyDownloadsModule(context: ReactApplicationContext) : NativeWolvyDownlo
 
     init {
         WolvyDownloads.setSdkHeader(WolvyRNView.SDK)
+        // After this constructor, on the main thread. Nothing here may stop the app from starting.
+        if (usedBefore(context)) {
+            Handler(Looper.getMainLooper()).post {
+                if (invalidated) return@post
+                try {
+                    downloads()
+                } catch (e: Exception) {
+                    Log.w(TAG, "downloads not opened at start: ${e.javaClass.simpleName}")
+                }
+            }
+        }
     }
 
     override fun getName(): String = NAME
@@ -163,7 +182,8 @@ class WolvyDownloadsModule(context: ReactApplicationContext) : NativeWolvyDownlo
     override fun onDownloadRemoved(videoId: String) = send("downloadRemoved", JSONObject().put("videoId", videoId))
 
     private fun send(name: String, data: JSONObject) {
-        if (invalidated) return
+        // Before JavaScript first uses this module (downloads opened at start), nobody listens.
+        if (invalidated || mEventEmitterCallback == null) return
         emitOnDownloadEvent(Arguments.createMap().apply {
             putString("name", name)
             putString("data", data.toString())
@@ -194,6 +214,13 @@ class WolvyDownloadsModule(context: ReactApplicationContext) : NativeWolvyDownlo
 
         const val NAME = "WolvyDownloadsModule"
         private const val TAG = "WolvyPlayer"
+
+        /**
+         * Whether this app has downloaded before: the same check as the Wolvy Android SDK's own
+         * (its download store, kept in the app's no-backup files once anything was downloaded).
+         */
+        internal fun usedBefore(context: Context): Boolean =
+            File(File(context.noBackupFilesDir, "wolvy-offline"), "downloads.json").exists()
 
         /** The core's IllegalStateException when WolvyDownloadService is not declared in the app's manifest. */
         internal fun isServiceMissing(e: IllegalStateException): Boolean =

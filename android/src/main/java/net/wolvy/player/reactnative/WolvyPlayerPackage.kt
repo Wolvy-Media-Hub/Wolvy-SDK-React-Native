@@ -29,7 +29,7 @@ class WolvyPlayerPackage : BaseReactPackage() {
             WolvyDownloadsModule.NAME to ReactModuleInfo(
                 WolvyDownloadsModule.NAME, WolvyDownloadsModule.NAME,
                 false, // canOverrideExistingModule
-                false, // needsEagerInit
+                true,  // needsEagerInit: made at start, to open the downloads of an app that has any
                 false, // isCxxModule
                 true,  // isTurboModule
             ),

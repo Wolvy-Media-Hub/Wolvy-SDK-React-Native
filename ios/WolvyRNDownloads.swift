@@ -4,8 +4,8 @@ import UIKit
 /// JavaScript's WolvyDownloads: the Wolvy iOS SDK's `WolvyDownloads.shared` (in WolvyCore), with
 /// the same names and data as on Android. No download logic here: the TurboModule
 /// (WolvyDownloadsModule.mm) passes commands on, and events and token requests go back to
-/// JavaScript. The core is opened on the first call, so apps that only stream never start its
-/// background session.
+/// JavaScript. The core is opened when the app starts if it has downloaded before (`openIfUsed`),
+/// else on the first call, so apps that only stream never start its background session.
 @objc(WolvyRNDownloads)
 @MainActor
 public final class WolvyRNDownloads: NSObject, WolvyDownloadListener {
@@ -23,10 +23,17 @@ public final class WolvyRNDownloads: NSObject, WolvyDownloadListener {
         return d
     }
 
+    /// When this app has downloaded before, opens the downloads with this package's header: when
+    /// the app starts (WolvyDownloadsModule.mm), so unfinished downloads go on and offline plays,
+    /// revocations and renewals are handled from the start, without waiting for JavaScript.
+    @objc public static func openIfUsed() {
+        if WolvyDownloads.used { _ = core() }
+    }
+
     /// Before a player loads: when this app has downloaded before, the player opens the downloads,
     /// so they get this package's header first.
     static func beforePlayback() {
-        if WolvyDownloads.used { _ = core() }
+        openIfUsed()
     }
 
     /// For the app delegate's `application(_:handleEventsForBackgroundURLSession:completionHandler:)`:

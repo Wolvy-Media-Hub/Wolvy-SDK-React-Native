@@ -5,6 +5,7 @@
 - **The first stable release.** From here the public API follows semantic versioning: nothing breaks before 2.0.0.
 - **Offline downloads**, from the Wolvy Android SDK 1.0.0 and iOS SDK 1.0.0: `WolvyDownloads` (`download`, `pause`, `resume`, `remove`, `removeAll`, `list`, `get`, `sync`, `tokenProvider`, `addListener`). A viewer downloads a video and plays it offline until its licence ends; the account, your server (`allow_download` on the viewer token) and app protection decide who may. The downloads belong to the native side, so they go on with no screen open (and in the background on iOS).
 - `<WolvyPlayer>` and `load()` play the downloaded copy when there is one; `preferDownload` false streams.
+- An app that has downloaded before opens its downloads when it starts (Android: React Native makes the downloads module at start; iOS: when the app has finished launching), without waiting for JavaScript: unfinished downloads go on, and offline plays are sent and due licences renewed from the app's start. Apps that only stream still never open the download cache.
 - `videoFromEmbedUrl` throws `WolvyError('invalid_argument')` for a URL with a broken %-escape too; it threw a `URIError`.
 - `onScreenCaptureChange` (iOS): the screen started or stopped being recorded, mirrored or captured.
 - `onCaptionCue` comes on iOS too; its doc said Android only.

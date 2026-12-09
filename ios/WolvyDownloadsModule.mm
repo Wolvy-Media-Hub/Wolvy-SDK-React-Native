@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <React/RCTInvalidating.h>
+#import <UIKit/UIKit.h>
 
 #import <WolvyPlayerSpec/WolvyPlayerSpec.h>
 
@@ -17,6 +18,26 @@
 /// Player API's error code, the message and, in userInfo, the reason, as on Android. Declared here
 /// only: codegen finds it by its name (package.json, modulesProvider), and its base class is C++.
 @interface WolvyDownloadsModule : NativeWolvyDownloadsModuleSpecBase <NativeWolvyDownloadsModuleSpec, RCTInvalidating>
+@end
+
+/// Opens the downloads when the app has finished launching if it has downloaded before, without
+/// waiting for JavaScript to make the module: unfinished downloads go on, and offline plays,
+/// revocations and renewals are handled from the app's start. Apps that only stream never open them.
+@interface WolvyDownloadsLaunch : NSObject
+@end
+
+@implementation WolvyDownloadsLaunch
+
++ (void)load
+{
+  [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
+                                                    object:nil
+                                                     queue:[NSOperationQueue mainQueue]
+                                                usingBlock:^(__unused NSNotification *note) {
+                                                  [WolvyRNDownloads openIfUsed];
+                                                }];
+}
+
 @end
 
 /// A string argument from JavaScript, or @"": iOS TurboModules don't check types, so a JavaScript
@@ -43,7 +64,8 @@ RCT_EXPORT_MODULE()
   return NO;
 }
 
-/// Made on the first command, so apps that only stream never open the downloads. Main thread.
+/// Made on the first command (an app that has downloaded before opened the core at launch,
+/// WolvyDownloadsLaunch). Main thread.
 - (WolvyRNDownloads *)downloads
 {
   if (_downloads == nil) {
