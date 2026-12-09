@@ -2,6 +2,7 @@ import UIKit
 import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
+import WolvyReactNative
 
 // React Native 0.85.3's template, moved to the UIScene life cycle: apps built with the iOS 27 SDK
 // must adopt it or they stop at launch.
@@ -21,6 +22,17 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     reactNativeDelegate = delegate
     reactNativeFactory = factory
     return true
+  }
+
+  // Offline downloads go on in a background URLSession: pass iOS's call on, so downloads that
+  // finish while the app is not running complete.
+  func application(
+    _ application: UIApplication,
+    handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    if WolvyRNDownloads.handleEventsForBackgroundURLSession(identifier, completionHandler: completionHandler) { return }
+    completionHandler()
   }
 
   func application(

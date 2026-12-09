@@ -5,6 +5,9 @@
 #import <react/renderer/components/WolvyPlayerSpec/Props.h>
 #import <react/renderer/components/WolvyPlayerSpec/RCTComponentViewHelpers.h>
 
+// The Swift header names AVFoundation types (the core's download delegate).
+#import <AVFoundation/AVFoundation.h>
+
 #if __has_include(<WolvyReactNative/WolvyReactNative-Swift.h>)
 #import <WolvyReactNative/WolvyReactNative-Swift.h>
 #else
@@ -19,7 +22,7 @@ using namespace facebook::react;
 /// Glue only: the player is WolvyRNPlayer (Swift), shown as this component's content. Its events
 /// go to JavaScript through the codegen event emitter; the TurboModule finds it by React tag.
 @implementation WolvyPlayerComponentView {
-  WolvyRNPlayer *_player;
+  BOOL _mountReported;
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
@@ -52,17 +55,23 @@ using namespace facebook::react;
   return self;
 }
 
-- (void)setTag:(NSInteger)tag
-{
-  [super setTag:tag];
-  _player.reactTag = tag;
-}
-
 - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &)oldProps
 {
   const auto &newProps = *std::static_pointer_cast<WolvyPlayerViewProps const>(props);
   _player.showControls = newProps.showControls;
   [super updateProps:props oldProps:oldProps];
+}
+
+- (void)updateEventEmitter:(const EventEmitter::Shared &)eventEmitter
+{
+  [super updateEventEmitter:eventEmitter];
+  // Fabric is mounting this view: it is in this instance's view registry now, where the
+  // TurboModule finds it. JavaScript holds the commands given before (the `video` prop, a
+  // screen's own effect) until it hears this, then sends them.
+  if (!_mountReported && _eventEmitter) {
+    _mountReported = YES;
+    [self emitEvent:@"viewmounted" data:@"{}"];
+  }
 }
 
 - (void)emitEvent:(NSString *)name data:(NSString *)data
@@ -81,6 +90,14 @@ using namespace facebook::react;
   }
   std::static_pointer_cast<WolvyPlayerViewEventEmitter const>(_eventEmitter)
       ->onTokenRequest({.requestId = (int)requestId, .videoId = std::string(videoId.UTF8String)});
+}
+
+- (void)invalidate
+{
+  // Fabric is done with this view (it is never recycled): stop and free the player now, without
+  // waiting for dealloc. releasePlayer does nothing the second time.
+  [_player releasePlayer];
+  [super invalidate];
 }
 
 - (void)dealloc

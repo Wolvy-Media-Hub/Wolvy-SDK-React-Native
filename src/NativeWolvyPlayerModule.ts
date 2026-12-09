@@ -11,7 +11,8 @@ export interface Spec extends TurboModule {
     accountId: number,
     viewerToken: string,
     hasTokenProvider: boolean,
-    autoplay: boolean
+    autoplay: boolean,
+    preferDownload: boolean
   ): Promise<void>;
   play(viewTag: number): Promise<void>;
   pause(viewTag: number): Promise<void>;

@@ -14,6 +14,7 @@ import net.wolvy.player.Progress
 import net.wolvy.player.Qualities
 import net.wolvy.player.State
 import net.wolvy.player.ViewerTokenProvider
+import net.wolvy.player.WolvyDownloads
 import net.wolvy.player.WolvyError
 import net.wolvy.player.WolvyPlayer
 import net.wolvy.player.WolvyPlayerListener
@@ -35,11 +36,12 @@ class WolvyRNView(private val reactContext: ThemedReactContext) : FrameLayout(re
     val player = WolvyPlayer(
         reactContext,
         // Built from the context, so the app proves itself (app protection) when the account set it up.
-        AppRenderVideoSource(reactContext, "wolvy-react-native/$VERSION+android.${CoreBuildConfig.SDK_VERSION}"),
+        AppRenderVideoSource(reactContext, SDK),
     )
     // The activity, when known: the view sets FLAG_SECURE on its window.
     private val playerView = WolvyPlayerView(reactContext.currentActivity ?: reactContext).also { it.player = player }
     @Volatile private var released = false
+    private var mountReported = false
 
     private val nextRequest = AtomicInteger(1)
     private val pending = ConcurrentHashMap<Int, Pair<CountDownLatch, Array<Any?>>>()
@@ -102,6 +104,17 @@ class WolvyRNView(private val reactContext: ThemedReactContext) : FrameLayout(re
         get() = playerView.showControls
         set(value) { playerView.showControls = value }
 
+    /**
+     * Once, when React Native has made this view: JavaScript holds the commands given before (the
+     * `video` prop, a screen's own effect) until it hears this, then sends them. Posted, so the
+     * module can find the view by its tag by then.
+     */
+    fun reportMounted() {
+        if (mountReported) return
+        mountReported = true
+        main.post { send("viewmounted", JSONObject()) }
+    }
+
     fun release() {
         if (released) return
         released = true
@@ -137,7 +150,14 @@ class WolvyRNView(private val reactContext: ThemedReactContext) : FrameLayout(re
     }
 
     companion object {
-        const val VERSION = "0.3.0"
+        const val VERSION = "1.0.0"
+        /** X-Wolvy-SDK, e.g. `wolvy-react-native/1.0.0+android.1.0.0`. */
+        val SDK = "wolvy-react-native/$VERSION+android.${CoreBuildConfig.SDK_VERSION}"
+
+        init {
+            // Before a player or the downloads module opens the core's downloads.
+            WolvyDownloads.setSdkHeader(SDK)
+        }
     }
 }
 
@@ -145,6 +165,10 @@ internal class WolvyRNEvent(surfaceId: Int, viewTag: Int, private val name: Stri
     Event<WolvyRNEvent>(surfaceId, viewTag) {
     override fun getEventName(): String = name
     override fun getEventData(): WritableMap = payload
+    // Every event counts: React Native would otherwise keep only the last one of this name per
+    // view in a frame (all player events share topWolvyEvent: a progress before ended, a pause
+    // before error, a token request).
+    override fun canCoalesce(): Boolean = false
 }
 
 internal fun State.json(): JSONObject = JSONObject()

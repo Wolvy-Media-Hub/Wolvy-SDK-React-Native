@@ -1,5 +1,6 @@
 package net.wolvy.player.reactnative
 
+import android.util.Log
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.UiThreadUtil
@@ -33,13 +34,16 @@ class WolvyPlayerModule(context: ReactApplicationContext) : NativeWolvyPlayerMod
                 promise.reject(e.code.value, e.message, com.facebook.react.bridge.Arguments.createMap().apply { putString("reason", e.reason) })
             } catch (e: IllegalArgumentException) {
                 promise.reject(WolvyError.Code.INVALID_ARGUMENT.value, e.message)
+            } catch (e: Exception) {
+                // Anything else still settles the promise instead of crashing the app.
+                promise.reject(WolvyError.Code.FAILED.value, e.message ?: e.javaClass.simpleName)
             }
         }
     }
 
-    override fun load(viewTag: Double, videoId: String, accountId: Double, viewerToken: String, hasTokenProvider: Boolean, autoplay: Boolean, promise: Promise) =
+    override fun load(viewTag: Double, videoId: String, accountId: Double, viewerToken: String, hasTokenProvider: Boolean, autoplay: Boolean, preferDownload: Boolean, promise: Promise) =
         run(viewTag, promise) { v, p ->
-            p.load(WolvyVideo(videoId, accountId.toLong(), viewerToken, if (hasTokenProvider) v.tokenProvider else null), autoplay); null
+            p.load(WolvyVideo(videoId, accountId.toLong(), viewerToken, if (hasTokenProvider) v.tokenProvider else null), autoplay, preferDownload); null
         }
 
     override fun play(viewTag: Double, promise: Promise) = run(viewTag, promise) { _, p -> p.play(); null }
@@ -70,15 +74,24 @@ class WolvyPlayerModule(context: ReactApplicationContext) : NativeWolvyPlayerMod
             .put("chapters", JSONArray(i.chapters.map { JSONObject().put("start", it.start).put("end", it.end).put("title", it.title) }))
             .put("moments", JSONArray(i.moments.map { JSONObject().put("timestamp", it.timestamp).put("label", it.label) }))
             .put("viewerId", i.viewerId ?: JSONObject.NULL)
-            .put("playerColor", i.playerColor ?: JSONObject.NULL)
+            // 0xAARRGGBB as a positive number, as on iOS (the core gives a signed Int).
+            .put("playerColor", i.playerColor?.let { it.toLong() and 0xFFFFFFFFL } ?: JSONObject.NULL)
             .put("poster", i.poster ?: JSONObject.NULL).toString()
     }
 
     override fun resolveViewerToken(viewTag: Double, requestId: Double, token: String, error: String) {
-        UiThreadUtil.runOnUiThread { view(viewTag)?.resolveToken(requestId.toInt(), token, error) }
+        UiThreadUtil.runOnUiThread {
+            // Nothing thrown here may reach the main looper: a view that is gone just gets no answer.
+            try {
+                view(viewTag)?.resolveToken(requestId.toInt(), token, error)
+            } catch (e: Exception) {
+                Log.w(TAG, "resolveViewerToken: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
     companion object {
         const val NAME = "WolvyPlayerModule"
+        private const val TAG = "WolvyPlayer"
     }
 }

@@ -4,6 +4,7 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type ElementRef,
 } from 'react';
 import {
@@ -17,10 +18,14 @@ import {
 import NativeModule from './NativeWolvyPlayerModule';
 import NativeView from './WolvyPlayerViewNativeComponent';
 import {
+  answerTokenRequest,
   checkVideo,
   parseEvent,
+  parseVideoInfo,
   toState,
   toWolvyError,
+  VIEW_MOUNTED_EVENT,
+  ViewGate,
   WolvyError,
   type WolvyCaptions,
   type WolvyEvent,
@@ -31,9 +36,21 @@ import {
   type WolvyVideoInfo,
 } from './core';
 
-/** What a ref to <WolvyPlayer> offers: the web Player API's methods. Promises reject with WolvyError. */
+/**
+ * What a ref to <WolvyPlayer> offers: the web Player API's methods. Promises reject with
+ * WolvyError. Methods called right after mount (from a screen's own effect) wait until the native
+ * view exists, then run in the order called.
+ */
 export interface WolvyPlayerHandle {
-  load(video: WolvyVideo, autoplay?: boolean): Promise<void>;
+  /**
+   * Plays the downloaded copy when the video is downloaded (WolvyDownloads), with or without a
+   * connection; preferDownload false streams it instead.
+   */
+  load(
+    video: WolvyVideo,
+    autoplay?: boolean,
+    preferDownload?: boolean
+  ): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
   /** Returns the time jumped to. */
@@ -60,6 +77,8 @@ export interface WolvyPlayerProps extends ViewProps {
   video?: WolvyVideo;
   /** Default true. */
   autoplay?: boolean;
+  /** Default true: a downloaded video plays from the phone. False streams it. */
+  preferDownload?: boolean;
   /** False for a bare player: draw your own controls with the ref's methods. */
   showControls?: boolean;
   onReady?: (state: WolvyState) => void;
@@ -76,22 +95,29 @@ export interface WolvyPlayerProps extends ViewProps {
   /** The player's fullscreen button: your app resizes the view. */
   onFullscreenChange?: (fullscreen: boolean) => void;
   onError?: (error: WolvyError) => void;
-  /** Android only: the caption text to show now, for apps that draw their own captions. */
+  /** The caption text to show now, or null: for apps that draw their own captions. */
   onCaptionCue?: (text: string | null) => void;
+  /**
+   * iOS only: the screen started or stopped being recorded, mirrored or captured. iOS itself
+   * blanks the protected video in captures; react if you want more (pause, cover). Android
+   * protects the whole window instead and sends nothing.
+   */
+  onScreenCaptureChange?: (captured: boolean) => void;
   /** Every event, typed. */
   onEvent?: (event: WolvyEvent) => void;
 }
 
 /**
- * Wolvy's DRM-protected player (Widevine, the viewer watermark, screen-capture protection),
- * on the native Wolvy Android SDK. While it is on screen the app's whole window is protected
- * from capture. Android only in this version.
+ * Wolvy's DRM-protected player (Widevine on Android, FairPlay on iOS, the viewer watermark,
+ * screen-capture protection), on the native Wolvy Android and iOS SDKs. On Android, while it is
+ * on screen the app's whole window is protected from capture.
  */
 export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
   function WolvyPlayerComponent(props, ref) {
     const {
       video,
       autoplay = true,
+      preferDownload = true,
       showControls = true,
       style,
       ...viewProps
@@ -100,6 +126,8 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
     const propsRef = useRef(props);
     propsRef.current = props;
     const videoRef = useRef<WolvyVideo | undefined>(undefined);
+    // Commands wait here until the native view exists (it says so with VIEW_MOUNTED_EVENT).
+    const [gate] = useState(() => new ViewGate());
 
     const tag = useCallback((): number => {
       const t = native.current ? findNodeHandle(native.current) : null;
@@ -114,16 +142,21 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
     const call = useCallback(
       async <T,>(fn: (viewTag: number) => Promise<T>): Promise<T> => {
         try {
+          // not_ready at once when there is no native view to wait for (another platform).
+          tag();
+          // React Native makes the native view after this render's effects have run: a command
+          // from the `video` prop or a screen's own effect waits for it.
+          await gate.wait();
           return await fn(tag());
         } catch (e) {
           throw toWolvyError(e);
         }
       },
-      [tag]
+      [tag, gate]
     );
 
     const load = useCallback(
-      async (v: WolvyVideo, play = true) => {
+      async (v: WolvyVideo, play = true, local = true) => {
         checkVideo(v);
         videoRef.current = v;
         await call((t) =>
@@ -133,7 +166,8 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
             v.accountId,
             v.viewerToken,
             v.tokenProvider != null,
-            play
+            play,
+            local
           )
         );
       },
@@ -169,12 +203,16 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
             await call((t) => NativeModule.getProgress(t))
           ) as WolvyProgress,
         getVideoInfo: async () =>
-          JSON.parse(
-            await call((t) => NativeModule.getVideoInfo(t))
-          ) as WolvyVideoInfo | null,
+          parseVideoInfo(await call((t) => NativeModule.getVideoInfo(t))),
       }),
       [call, load]
     );
+
+    // Before the `video` effect: effects run in order.
+    useEffect(() => {
+      gate.attach();
+      return () => gate.detach();
+    }, [gate]);
 
     // The `video` prop: load when another video or token is given.
     const videoKey = video
@@ -182,14 +220,23 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
       : '';
     useEffect(() => {
       if (!video) return;
-      load(video, autoplay).catch((e: unknown) =>
-        propsRef.current.onError?.(toWolvyError(e))
-      );
+      let current = true;
+      load(video, autoplay, preferDownload).catch((e: unknown) => {
+        // A load that a newer video (or the component's removal) replaced reports nothing.
+        if (current) propsRef.current.onError?.(toWolvyError(e));
+      });
+      return () => {
+        current = false;
+      };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [videoKey]);
 
     const onWolvyEvent = useCallback(
       (e: { nativeEvent: { name: string; data: string } }) => {
+        if (e.nativeEvent.name === VIEW_MOUNTED_EVENT) {
+          gate.open();
+          return;
+        }
         const ev = parseEvent(e.nativeEvent.name, e.nativeEvent.data);
         if (!ev) return;
         const p = propsRef.current;
@@ -237,43 +284,27 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
           case 'captioncue':
             p.onCaptionCue?.(ev.text);
             break;
+          case 'screencapturechange':
+            p.onScreenCaptureChange?.(ev.captured);
+            break;
         }
       },
-      []
+      [gate]
     );
 
     const onTokenRequest = useCallback(
       async (e: { nativeEvent: { requestId: number; videoId: string } }) => {
-        const { requestId } = e.nativeEvent;
+        const { requestId, videoId } = e.nativeEvent;
         let viewTag: number;
         try {
           viewTag = tag();
         } catch {
           return;
         }
-        const v = videoRef.current;
-        const provider = v?.tokenProvider;
-        if (!v || !provider) {
-          NativeModule.resolveViewerToken(
-            viewTag,
-            requestId,
-            '',
-            'No token provider.'
-          );
-          return;
-        }
-        try {
-          const token = await provider(v);
-          if (token) videoRef.current = { ...v, viewerToken: token };
-          NativeModule.resolveViewerToken(viewTag, requestId, token ?? '', '');
-        } catch (err) {
-          NativeModule.resolveViewerToken(
-            viewTag,
-            requestId,
-            '',
-            err instanceof Error ? err.message : 'The token provider failed.'
-          );
-        }
+        // Answers only for the video asked about, even when load() switched videos meanwhile,
+        // and only with a string (the native side trusts what JavaScript gives it).
+        const { token, error } = await answerTokenRequest(videoId, videoRef);
+        NativeModule.resolveViewerToken(viewTag, requestId, token, error);
       },
       [tag]
     );
