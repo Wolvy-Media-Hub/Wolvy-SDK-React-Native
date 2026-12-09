@@ -59,6 +59,10 @@ test('refuses URLs without the three values', () => {
     'https://embed.wolvy.stream/v1?vt=x',
     'https://embed.wolvy.stream/v1/bm90IGEgbnVtYmVy?vt=x',
     'not a url',
+    // Broken %-escapes: a WolvyError too, never a URIError.
+    'https://embed.wolvy.stream/v1/NDI=?vt=%E0%A4%A',
+    'https://embed.wolvy.stream/v%zz/NDI=?vt=x',
+    'https://embed.wolvy.stream/v1/NDI%=?vt=x',
   ]) {
     assert.throws(
       () => videoFromEmbedUrl(url),

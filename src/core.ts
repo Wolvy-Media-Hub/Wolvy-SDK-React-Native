@@ -307,6 +307,7 @@ export function decodeBase64(input: string): string | null {
 /**
  * Reads the three values from the embed_url that POST /v1/videos/{id}/playback-tokens returns:
  * https://embed.wolvy.stream/{videoId}/{base64 accountId}?vt=…
+ * Throws WolvyError('invalid_argument') for anything else.
  */
 export function videoFromEmbedUrl(
   url: string,
@@ -322,7 +323,7 @@ export function videoFromEmbedUrl(
       'Expected https://embed.wolvy.stream/{videoId}/{base64 accountId}?vt=…'
     );
   }
-  const account = Number(decodeBase64(decodeURIComponent(m[2] ?? '')) ?? NaN);
+  const account = Number(decodeBase64(unescapeUrlPart(m[2] ?? '')) ?? NaN);
   if (!Number.isSafeInteger(account) || account <= 0) {
     throw new WolvyError(
       'invalid_argument',
@@ -330,11 +331,23 @@ export function videoFromEmbedUrl(
     );
   }
   return checkVideo({
-    videoId: decodeURIComponent(m[1] ?? ''),
+    videoId: unescapeUrlPart(m[1] ?? ''),
     accountId: account,
-    viewerToken: decodeURIComponent(vt[1]),
+    viewerToken: unescapeUrlPart(vt[1]),
     tokenProvider,
   });
+}
+
+/** decodeURIComponent, with a WolvyError('invalid_argument') for a broken %-escape, not a URIError. */
+function unescapeUrlPart(part: string): string {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    throw new WolvyError(
+      'invalid_argument',
+      'The embed URL has a broken %-escape.'
+    );
+  }
 }
 
 /**
