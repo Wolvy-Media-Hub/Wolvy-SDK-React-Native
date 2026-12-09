@@ -3,8 +3,9 @@
  * POST /v1/videos/{id}/playback-tokens and press Play. In a real app the three values come from
  * your own server, and the viewer token is never made in the app. Download needs a token made
  * with allow_download, offline on for the account and app protection set up for this app.
+ * Mount test opens a screen that mounts a new player from a button press, as a lesson screen does.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Button,
   PermissionsAndroid,
@@ -33,15 +34,93 @@ function describe(d: WolvyDownload): string {
   return `${d.videoId} ${d.state} ${d.percent.toFixed(1)} % ${mb} MB${d.height ? ` ${d.height}p` : ''} ends ${ends}${d.error ? ` (${d.error.reason})` : ''}`;
 }
 
+type Log = (line: string) => void;
+
+/**
+ * Mounts a new player from a button press, as an app's lesson screen does: with the `video` prop,
+ * or with ref.load() from the screen's own effect. Both run before React Native has made the
+ * player's native view; the player holds them until the view exists, then loads.
+ */
+function MountTest({
+  video,
+  add,
+  onBack,
+}: {
+  video: WolvyVideo;
+  add: Log;
+  onBack: () => void;
+}) {
+  const [how, setHow] = useState<'prop' | 'effect' | null>(null);
+  const [count, setCount] = useState(0);
+  const mount = (h: 'prop' | 'effect') => {
+    add(
+      h === 'prop'
+        ? 'mount with video={…}'
+        : 'mount, then ref.load() in an effect'
+    );
+    setHow(h);
+    setCount((c) => c + 1);
+  };
+  return (
+    <View>
+      <View style={styles.row}>
+        <Button title="Back" onPress={onBack} />
+        <Button title="Mount: video prop" onPress={() => mount('prop')} />
+        <Button title="Mount: load()" onPress={() => mount('effect')} />
+        <Button title="Unmount" onPress={() => setHow(null)} />
+      </View>
+      {how === 'prop' && (
+        <WolvyPlayer
+          key={count}
+          style={styles.player}
+          video={video}
+          onReady={(s) => add(`ready, ${Math.round(s.duration)} s`)}
+          onPlay={(t) => add(`play at ${t.toFixed(1)}`)}
+          onError={(e) => add(`error ${e.code} (${e.reason}): ${e.message}`)}
+        />
+      )}
+      {how === 'effect' && <LoadInEffect key={count} video={video} add={add} />}
+    </View>
+  );
+}
+
+/** A screen that loads its player from its own effect, right after it mounts. */
+function LoadInEffect({ video, add }: { video: WolvyVideo; add: Log }) {
+  const player = useRef<WolvyPlayerHandle>(null);
+  useEffect(() => {
+    player.current?.load(video).then(
+      () => add('load() from the effect: sent'),
+      (e: { code?: string; message?: string }) =>
+        add(`load() from the effect: ${e.code} ${e.message}`)
+    );
+  }, [video, add]);
+  return (
+    <WolvyPlayer
+      ref={player}
+      style={styles.player}
+      onReady={(s) => add(`ready, ${Math.round(s.duration)} s`)}
+      onPlay={(t) => add(`play at ${t.toFixed(1)}`)}
+      onError={(e) => add(`error ${e.code} (${e.reason}): ${e.message}`)}
+    />
+  );
+}
+
 export default function App() {
   const player = useRef<WolvyPlayerHandle>(null);
   const [text, setText] = useState('');
   const [log, setLog] = useState<string[]>([]);
   const [fullscreen, setFullscreen] = useState(false);
-  const add = (line: string) =>
-    setLog((l) =>
-      [`${new Date().toISOString().slice(11, 19)}  ${line}`, ...l].slice(0, 200)
-    );
+  const [mountTest, setMountTest] = useState<WolvyVideo | null>(null);
+  const add = useCallback(
+    (line: string) =>
+      setLog((l) =>
+        [`${new Date().toISOString().slice(11, 19)}  ${line}`, ...l].slice(
+          0,
+          200
+        )
+      ),
+    []
+  );
 
   useEffect(() => {
     const sub = WolvyDownloads.addListener((e) => {
@@ -61,7 +140,7 @@ export default function App() {
       }
     });
     return () => sub.remove();
-  }, []);
+  }, [add]);
 
   const parse = (): WolvyVideo | null => {
     try {
@@ -110,6 +189,25 @@ export default function App() {
       add(`${label}: ${err.code} ${err.message}`);
     }
   };
+
+  if (mountTest) {
+    return (
+      <SafeAreaView style={styles.root}>
+        <MountTest
+          video={mountTest}
+          add={add}
+          onBack={() => setMountTest(null)}
+        />
+        <ScrollView style={styles.log}>
+          {log.map((l, i) => (
+            <Text key={i} selectable style={styles.line}>
+              {l}
+            </Text>
+          ))}
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.root}>
@@ -179,6 +277,15 @@ export default function App() {
             <Button
               title="Sync"
               onPress={() => tryCall('sync', () => WolvyDownloads.sync())}
+            />
+          </View>
+          <View style={styles.row}>
+            <Button
+              title="Mount test"
+              onPress={() => {
+                const v = parse();
+                if (v) setMountTest(v);
+              }}
             />
           </View>
         </View>
