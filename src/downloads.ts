@@ -70,8 +70,8 @@ class Downloads {
   /**
    * Downloads the video (or continues it, or renews its licence when it is due): the tallest
    * quality at or under maxHeight (720 by default; 480 at most on an Android phone with software
-   * DRM), its audio and captions. The licence comes first, so a refusal costs no bandwidth. The
-   * viewer token must allow downloads (`allow_download`).
+   * DRM), its audio and captions. The licence is asked for first, so a refused download uses no
+   * bandwidth. The viewer token must allow downloads (`allow_download`).
    */
   async download(
     video: WolvyVideo,
@@ -130,7 +130,7 @@ class Downloads {
 
   /**
    * Sends offline plays, deletes revoked downloads and renews due licences. The SDK also does it
-   * at start, when the network comes back and after each play.
+   * when the app starts, when the network comes back and after each play.
    */
   sync(): Promise<void> {
     return this.call(() => NativeDownloads.sync());
