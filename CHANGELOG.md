@@ -3,7 +3,7 @@
 ## 1.0.0
 
 - **The first stable release.** From here the public API follows semantic versioning: nothing breaks before 2.0.0.
-- **Offline downloads**, from the Wolvy Android SDK 1.0.0 and iOS SDK 1.0.0: `WolvyDownloads` (`download`, `pause`, `resume`, `remove`, `removeAll`, `list`, `get`, `sync`, `tokenProvider`, `addListener`). A viewer downloads a video and plays it offline until its licence ends; the account, your server (`allow_download` on the viewer token) and app protection decide who may. The downloads belong to the native side, so they go on with no screen open (and in the background on iOS).
+- **Offline downloads**, from the Wolvy Android SDK 1.0.1 and iOS SDK 1.0.1: `WolvyDownloads` (`download`, `pause`, `resume`, `remove`, `removeAll`, `list`, `get`, `sync`, `tokenProvider`, `addListener`). A viewer downloads a video and plays it offline until its licence ends; the account, your server (`allow_download` on the viewer token) and app protection decide who may. The downloads belong to the native side, so they go on with no screen open (and in the background on iOS).
 - `<WolvyPlayer>` and `load()` play the downloaded copy when there is one; `preferDownload` false streams.
 - An app that has downloaded before opens its downloads when it starts (Android: React Native makes the downloads module at start; iOS: when the app has finished launching), without waiting for JavaScript: unfinished downloads go on, and offline plays are sent and due licences renewed from the app's start. Apps that only stream still never open the download cache.
 - The peer dependencies say what the package needs: React Native 0.85 or later and React 19.2 or later.
@@ -24,11 +24,11 @@
 - `getVideoInfo()`'s `playerColor` is a positive 0xAARRGGBB on Android too (it was negative there), as on iOS.
 - iOS: the player is released as soon as React Native is done with its view.
 - Android: an unexpected native error rejects the promise with `failed` instead of stopping the app, and `download_service_missing` is given only when `WolvyDownloadService` is not declared.
-- iOS core copy: Wolvy-SDK-iOS 1.0.0 (`ios/CORE_VERSION`).
+- iOS core copy: Wolvy-SDK-iOS 1.0.1 (`ios/CORE_VERSION`).
 
 ## 0.3.0
 
-- **App protection**, from the Wolvy Android SDK 0.2.0 and iOS SDK 0.2.0. When the account sets up protection for the app (dashboard: Settings → Protection → Allowed apps → Protection), the app proves it is genuine before playback: on Android with the customer's own Google Play Integrity, on iOS with Apple's App Attest. A proven app signs its requests and plays like Wolvy Player. Without the setup, or when the proof fails, it plays as before, unless the account only allows proven apps. There's nothing to code.
+- **App protection**, from the Wolvy Android SDK 0.2.0 and iOS SDK 0.2.0. When the account sets up protection for the app (dashboard: Settings → Apps → Allowed apps → Protection), the app proves it is genuine before playback: on Android with the customer's own Google Play Integrity, on iOS with Apple's App Attest. A proven app signs its requests and plays like Wolvy Player. Without the setup, or when the proof fails, it plays as before, unless the account only allows proven apps. There's nothing to code.
 - `WolvyState.attested` (in `onReady` and `getState()`). New error reasons: `attestation_required`, `device_compromised` (Android, `device_not_supported`), `app_not_genuine`, `attestation_failed`.
 - iOS core copy: Wolvy-SDK-iOS 0.2.0 (`ios/CORE_VERSION`).
 
