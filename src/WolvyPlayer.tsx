@@ -95,8 +95,14 @@ export interface WolvyPlayerProps extends ViewProps {
   /** The player's fullscreen button: your app resizes the view. */
   onFullscreenChange?: (fullscreen: boolean) => void;
   onError?: (error: WolvyError) => void;
-  /** Android only: the caption text to show now, for apps that draw their own captions. */
+  /** The caption text to show now, or null: for apps that draw their own captions. */
   onCaptionCue?: (text: string | null) => void;
+  /**
+   * iOS only: the screen started or stopped being recorded, mirrored or captured. iOS itself
+   * blanks the protected video in captures; react if you want more (pause, cover). Android
+   * protects the whole window instead and sends nothing.
+   */
+  onScreenCaptureChange?: (captured: boolean) => void;
   /** Every event, typed. */
   onEvent?: (event: WolvyEvent) => void;
 }
@@ -277,6 +283,9 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
             break;
           case 'captioncue':
             p.onCaptionCue?.(ev.text);
+            break;
+          case 'screencapturechange':
+            p.onScreenCaptureChange?.(ev.captured);
             break;
         }
       },

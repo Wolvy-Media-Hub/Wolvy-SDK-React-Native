@@ -140,7 +140,8 @@ export type WolvyEvent =
   | { name: 'captionschange'; active: string | null }
   | { name: 'fullscreenchange'; fullscreen: boolean }
   | { name: 'error'; error: WolvyError }
-  | { name: 'captioncue'; text: string | null };
+  | { name: 'captioncue'; text: string | null }
+  | { name: 'screencapturechange'; captured: boolean };
 
 const num = (v: unknown, fallback = 0) =>
   typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -198,6 +199,8 @@ export function parseEvent(name: string, json: string): WolvyEvent | null {
       };
     case 'captioncue':
       return { name, text: typeof d.text === 'string' ? d.text : null };
+    case 'screencapturechange':
+      return { name, captured: d.captured === true };
   }
   return null;
 }

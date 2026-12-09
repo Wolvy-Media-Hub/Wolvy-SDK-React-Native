@@ -59,7 +59,7 @@ Methods called right after `<WolvyPlayer>` mounts (from your screen's own effect
 | Props | |
 |---|---|
 | `video`, `autoplay` (default true), `preferDownload` (default true), `showControls` (default true) | |
-| `onReady`, `onPlay`, `onPause`, `onEnded`, `onSeeked`, `onTimeUpdate`, `onProgress`, `onVolumeChange`, `onRateChange`, `onQualityChange`, `onCaptionsChange`, `onFullscreenChange`, `onError`, `onCaptionCue`, `onEvent` (every event, typed) | |
+| `onReady`, `onPlay`, `onPause`, `onEnded`, `onSeeked`, `onTimeUpdate`, `onProgress`, `onVolumeChange`, `onRateChange`, `onQualityChange`, `onCaptionsChange`, `onFullscreenChange`, `onError`, `onCaptionCue`, `onScreenCaptureChange` (iOS), `onEvent` (every event, typed) | |
 
 Errors are `WolvyError` with the web codes (`network_error`, `playback_error`, `device_not_supported`, `not_ready`, `invalid_argument`, `destroyed`, `failed`) and a `reason` (`app_not_allowed`, `viewer_token_required`, `hardware_drm_required`…).
 
@@ -132,7 +132,7 @@ await WolvyDownloads.download({ videoId, accountId: 42, viewerToken: tokenWithAl
 ## Good to know
 
 - **Keep `<WolvyPlayer>` mounted.** The native player lives in the component: if React unmounts it (for example, moving it into a `Modal` for fullscreen), playback starts again from the beginning. For fullscreen, change its style in place (the example shows how).
-- **Screen capture.** Android: the whole window is protected from screenshots and recordings while the player is on screen (FLAG_SECURE). iOS: iOS keeps the FairPlay picture out of screenshots, recordings and mirroring by itself (the picture is black there).
+- **Screen capture.** Android: the whole window is protected from screenshots and recordings while the player is on screen (FLAG_SECURE). iOS: iOS keeps the FairPlay picture out of screenshots, recordings and mirroring by itself (the picture is black there); `onScreenCaptureChange` says when a recording or mirroring starts or stops, if you want to do more (pause, cover).
 - **Quality.** Android follows Wolvy's licence server: hardware DRM gets every quality, software DRM 480p and below, and nothing at all when the account has App-Only on. iOS has hardware DRM on every device; `setQuality` sets a ceiling there (AVPlayer adapts below it). FairPlay needs a real iPhone or iPad: the simulator shows the steps up to the licence only.
 - **Fullscreen**: the player's button calls `onFullscreenChange`; your app resizes the view (the example shows how).
 - **App protection.** Set it up once per app in the dashboard (Settings → Apps → Allowed apps → Protection):

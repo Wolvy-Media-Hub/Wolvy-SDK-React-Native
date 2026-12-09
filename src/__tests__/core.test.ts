@@ -351,6 +351,14 @@ test('parses every native event', () => {
   assert.ok(e.error instanceof WolvyError);
   assert.equal(e.error.code, 'device_not_supported');
   assert.equal(e.error.reason, 'hardware_drm_required');
+  assert.deepEqual(parseEvent('screencapturechange', '{"captured":true}'), {
+    name: 'screencapturechange',
+    captured: true,
+  });
+  assert.deepEqual(parseEvent('captioncue', '{"text":null}'), {
+    name: 'captioncue',
+    text: null,
+  });
   assert.equal(parseEvent('nope', '{}'), null);
   assert.equal(parseEvent('play', 'not json'), null);
 });

@@ -170,6 +170,7 @@ public final class WolvyRNPlayer: UIView, WolvyPlayerListener {
         send("error", ["code": error.code.rawValue, "message": error.message, "reason": Self.null(error.reason)])
     }
     public func onCaptionCue(_ text: String?) { send("captioncue", ["text": Self.null(text)]) }
+    public func onScreenCaptureChange(_ captured: Bool) { send("screencapturechange", ["captured": captured]) }
 
     /// An account id from JavaScript: a positive whole number that fits in Int64, else invalid_argument.
     static func accountId(_ value: Any?) throws -> Int64 {
