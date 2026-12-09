@@ -4,6 +4,7 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type ElementRef,
 } from 'react';
 import {
@@ -23,6 +24,8 @@ import {
   parseVideoInfo,
   toState,
   toWolvyError,
+  VIEW_MOUNTED_EVENT,
+  ViewGate,
   WolvyError,
   type WolvyCaptions,
   type WolvyEvent,
@@ -33,7 +36,11 @@ import {
   type WolvyVideoInfo,
 } from './core';
 
-/** What a ref to <WolvyPlayer> offers: the web Player API's methods. Promises reject with WolvyError. */
+/**
+ * What a ref to <WolvyPlayer> offers: the web Player API's methods. Promises reject with
+ * WolvyError. Methods called right after mount (from a screen's own effect) wait until the native
+ * view exists, then run in the order called.
+ */
 export interface WolvyPlayerHandle {
   /**
    * Plays the downloaded copy when the video is downloaded (WolvyDownloads), with or without a
@@ -113,6 +120,8 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
     const propsRef = useRef(props);
     propsRef.current = props;
     const videoRef = useRef<WolvyVideo | undefined>(undefined);
+    // Commands wait here until the native view exists (it says so with VIEW_MOUNTED_EVENT).
+    const [gate] = useState(() => new ViewGate());
 
     const tag = useCallback((): number => {
       const t = native.current ? findNodeHandle(native.current) : null;
@@ -127,12 +136,17 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
     const call = useCallback(
       async <T,>(fn: (viewTag: number) => Promise<T>): Promise<T> => {
         try {
+          // not_ready at once when there is no native view to wait for (another platform).
+          tag();
+          // React Native makes the native view after this render's effects have run: a command
+          // from the `video` prop or a screen's own effect waits for it.
+          await gate.wait();
           return await fn(tag());
         } catch (e) {
           throw toWolvyError(e);
         }
       },
-      [tag]
+      [tag, gate]
     );
 
     const load = useCallback(
@@ -188,20 +202,35 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
       [call, load]
     );
 
+    // Before the `video` effect: effects run in order.
+    useEffect(() => {
+      gate.attach();
+      return () => gate.detach();
+    }, [gate]);
+
     // The `video` prop: load when another video or token is given.
     const videoKey = video
       ? `${video.videoId}:${video.accountId}:${video.viewerToken}`
       : '';
     useEffect(() => {
       if (!video) return;
-      load(video, autoplay, preferDownload).catch((e: unknown) =>
-        propsRef.current.onError?.(toWolvyError(e))
-      );
+      let current = true;
+      load(video, autoplay, preferDownload).catch((e: unknown) => {
+        // A load that a newer video (or the component's removal) replaced reports nothing.
+        if (current) propsRef.current.onError?.(toWolvyError(e));
+      });
+      return () => {
+        current = false;
+      };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [videoKey]);
 
     const onWolvyEvent = useCallback(
       (e: { nativeEvent: { name: string; data: string } }) => {
+        if (e.nativeEvent.name === VIEW_MOUNTED_EVENT) {
+          gate.open();
+          return;
+        }
         const ev = parseEvent(e.nativeEvent.name, e.nativeEvent.data);
         if (!ev) return;
         const p = propsRef.current;
@@ -251,7 +280,7 @@ export const WolvyPlayer = forwardRef<WolvyPlayerHandle, WolvyPlayerProps>(
             break;
         }
       },
-      []
+      [gate]
     );
 
     const onTokenRequest = useCallback(

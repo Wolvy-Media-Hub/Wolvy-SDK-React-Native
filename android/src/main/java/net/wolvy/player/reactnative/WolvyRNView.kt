@@ -41,6 +41,7 @@ class WolvyRNView(private val reactContext: ThemedReactContext) : FrameLayout(re
     // The activity, when known: the view sets FLAG_SECURE on its window.
     private val playerView = WolvyPlayerView(reactContext.currentActivity ?: reactContext).also { it.player = player }
     @Volatile private var released = false
+    private var mountReported = false
 
     private val nextRequest = AtomicInteger(1)
     private val pending = ConcurrentHashMap<Int, Pair<CountDownLatch, Array<Any?>>>()
@@ -102,6 +103,17 @@ class WolvyRNView(private val reactContext: ThemedReactContext) : FrameLayout(re
     var showControls: Boolean
         get() = playerView.showControls
         set(value) { playerView.showControls = value }
+
+    /**
+     * Once, when React Native has made this view: JavaScript holds the commands given before (the
+     * `video` prop, a screen's own effect) until it hears this, then sends them. Posted, so the
+     * module can find the view by its tag by then.
+     */
+    fun reportMounted() {
+        if (mountReported) return
+        mountReported = true
+        main.post { send("viewmounted", JSONObject()) }
+    }
 
     fun release() {
         if (released) return

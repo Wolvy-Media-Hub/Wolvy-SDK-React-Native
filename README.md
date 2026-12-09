@@ -54,6 +54,8 @@ export function Lesson({ videoId, accountId, token }: Props) {
 | `getState()`, `getQualities()`, `getCaptions()`, `getProgress()`, `getVideoInfo()` | |
 | `retry()` | After an error |
 
+Methods called right after `<WolvyPlayer>` mounts (from your screen's own effect) and the `video` prop wait until the native view exists, then run in order.
+
 | Props | |
 |---|---|
 | `video`, `autoplay` (default true), `preferDownload` (default true), `showControls` (default true) | |

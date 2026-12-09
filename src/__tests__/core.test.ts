@@ -18,6 +18,8 @@ import {
   tokenAnswer,
   toWolvyError,
   videoFromEmbedUrl,
+  VIEW_MOUNTED_EVENT,
+  ViewGate,
   WolvyError,
   WOLVY_DOWNLOAD_STATES,
   WOLVY_ERROR_CODES,
@@ -574,4 +576,58 @@ test('the native side asks JavaScript while any download provider is set', () =>
   });
   providers.track({ videoId: 'b', accountId: 42, viewerToken: 't' });
   assert.equal(providers.any, false);
+});
+
+const later = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('commands given before the native view exists wait for it, in order', async () => {
+  const gate = new ViewGate(60_000);
+  const sent: string[] = [];
+  const send = (name: string) => gate.wait().then(() => sent.push(name));
+  const all = Promise.all([send('load'), send('play')]);
+  await later(5);
+  assert.deepEqual(sent, []);
+  assert.equal(gate.opened, false);
+  gate.open();
+  await all;
+  assert.deepEqual(sent, ['load', 'play']);
+  // Once the view exists, commands go at once.
+  await send('pause');
+  assert.deepEqual(sent, ['load', 'play', 'pause']);
+  // The native view's word is never an app event.
+  assert.equal(parseEvent(VIEW_MOUNTED_EVENT, '{}'), null);
+});
+
+test('without word from the native view, waiting commands go after the limit', async () => {
+  const gate = new ViewGate(10);
+  const t0 = Date.now();
+  await gate.wait();
+  assert.ok(Date.now() - t0 >= 9);
+  assert.equal(gate.opened, true);
+});
+
+test('a player removed before its view exists fails the waiting commands', async () => {
+  const gate = new ViewGate(60_000);
+  const waiting = gate.wait();
+  gate.detach();
+  await assert.rejects(waiting, (e: unknown) => {
+    assert.ok(e instanceof WolvyError);
+    assert.equal(e.code, 'destroyed');
+    return true;
+  });
+});
+
+test("StrictMode's second run of the effects keeps the waiting commands", async () => {
+  const gate = new ViewGate(60_000);
+  let done = false;
+  const waiting = gate.wait().then(() => {
+    done = true;
+  });
+  gate.detach();
+  gate.attach();
+  await later(5);
+  assert.equal(done, false);
+  gate.open();
+  await waiting;
+  assert.equal(done, true);
 });

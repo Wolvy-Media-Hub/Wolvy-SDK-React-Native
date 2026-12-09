@@ -18,6 +18,12 @@ class WolvyPlayerViewManager : SimpleViewManager<WolvyRNView>(), WolvyPlayerView
 
     override fun createViewInstance(context: ThemedReactContext): WolvyRNView = WolvyRNView(context)
 
+    // Called once React Native has given the new view its tag.
+    override fun addEventEmitters(reactContext: ThemedReactContext, view: WolvyRNView) {
+        super.addEventEmitters(reactContext, view)
+        view.reportMounted()
+    }
+
     @ReactProp(name = "showControls", defaultBoolean = true)
     override fun setShowControls(view: WolvyRNView, value: Boolean) {
         view.showControls = value

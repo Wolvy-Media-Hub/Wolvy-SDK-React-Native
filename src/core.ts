@@ -359,6 +359,81 @@ export async function answerTokenRequest(
   }
 }
 
+/** The internal event a player's native view sends once it exists: never passed to the app. */
+export const VIEW_MOUNTED_EVENT = 'viewmounted';
+
+/** A command waiting for its native view. */
+type Waiter = { go: () => void; fail: (error: WolvyError) => void };
+
+/**
+ * Holds a player's commands until its native view exists. React runs the effects of a render
+ * (the `video` prop's, and a parent screen's that calls ref.load()) before React Native has made
+ * that render's native views, so a command sent at once would find no view. The native view
+ * says when it exists (open()); until then commands wait here and then go in the order given.
+ * If that word does not come within `limitMs`, they go anyway and the native side answers as it
+ * can. A component that goes away fails the waiting commands with `destroyed` (detach()).
+ */
+export class ViewGate {
+  private readonly limitMs: number;
+  private isOpen = false;
+  private waiting: Waiter[] = [];
+  private limit: ReturnType<typeof setTimeout> | null = null;
+  private closing: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(limitMs = 3000) {
+    this.limitMs = limitMs;
+  }
+
+  /** Whether the native view exists. */
+  get opened(): boolean {
+    return this.isOpen;
+  }
+
+  /** Resolves once the native view exists: at once when it does already. */
+  wait(): Promise<void> {
+    if (this.isOpen) return Promise.resolve();
+    return new Promise((go, fail) => {
+      this.waiting.push({ go, fail });
+      this.limit ??= setTimeout(() => this.open(), this.limitMs);
+    });
+  }
+
+  /** The native view exists: the waiting commands go, in order, and later ones at once. */
+  open(): void {
+    this.isOpen = true;
+    this.settle((w) => w.go());
+  }
+
+  /** The component is mounted (again): a detach() still pending is called off. */
+  attach(): void {
+    if (this.closing != null) clearTimeout(this.closing);
+    this.closing = null;
+  }
+
+  /**
+   * The component's effects were cleaned up. In development, React's StrictMode runs them again
+   * at once (attach()); only when it does not, the waiting commands fail with `destroyed`.
+   */
+  detach(): void {
+    this.closing ??= setTimeout(() => {
+      this.closing = null;
+      const error = new WolvyError(
+        'destroyed',
+        'The player was removed before its view was ready.'
+      );
+      this.settle((w) => w.fail(error));
+    }, 0);
+  }
+
+  private settle(f: (w: Waiter) => void) {
+    if (this.limit != null) clearTimeout(this.limit);
+    this.limit = null;
+    const waiting = this.waiting;
+    this.waiting = [];
+    for (const w of waiting) f(w);
+  }
+}
+
 /**
  * The download token providers: WolvyDownloads.tokenProvider and those that downloads were
  * started with, by video id. Keeps only what a renewal needs to ask a provider (the video id,

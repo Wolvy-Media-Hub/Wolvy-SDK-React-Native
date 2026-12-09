@@ -21,7 +21,9 @@ using namespace facebook::react;
 
 /// Glue only: the player is WolvyRNPlayer (Swift), shown as this component's content. Its events
 /// go to JavaScript through the codegen event emitter; the TurboModule finds it by React tag.
-@implementation WolvyPlayerComponentView
+@implementation WolvyPlayerComponentView {
+  BOOL _mountReported;
+}
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
 {
@@ -58,6 +60,18 @@ using namespace facebook::react;
   const auto &newProps = *std::static_pointer_cast<WolvyPlayerViewProps const>(props);
   _player.showControls = newProps.showControls;
   [super updateProps:props oldProps:oldProps];
+}
+
+- (void)updateEventEmitter:(const EventEmitter::Shared &)eventEmitter
+{
+  [super updateEventEmitter:eventEmitter];
+  // Fabric is mounting this view: it is in this instance's view registry now, where the
+  // TurboModule finds it. JavaScript holds the commands given before (the `video` prop, a
+  // screen's own effect) until it hears this, then sends them.
+  if (!_mountReported && _eventEmitter) {
+    _mountReported = YES;
+    [self emitEvent:@"viewmounted" data:@"{}"];
+  }
 }
 
 - (void)emitEvent:(NSString *)name data:(NSString *)data
